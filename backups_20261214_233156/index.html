@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>QUREO V6 — استوديو البحث</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;700;900&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{font-family:'Cairo',sans-serif;background:#050308;color:#e7e3f0;min-height:100vh;background-image:radial-gradient(900px 500px at 85% -10%,rgba(139,92,246,.16),transparent 60%),radial-gradient(700px 420px at 5% 10%,rgba(233,196,106,.07),transparent 60%);background-attachment:fixed;padding-bottom:calc(70px + env(safe-area-inset-bottom));}
+@media(min-width:768px){body{padding-bottom:0;}}
+.font-code{font-family:'Fira Code',monospace;}
+.glass{background:rgba(17,11,29,.78);backdrop-filter:blur(18px);border:1px solid rgba(255,255,255,.07);box-shadow:0 24px 60px -24px rgba(0,0,0,.65);}
+.gold{background:linear-gradient(100deg,#bf953f,#fcf6ba,#d4a94e,#fbf5b7,#b38728);-webkit-background-clip:text;background-clip:text;color:transparent;}
+.field{width:100%;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:11px 13px;color:#f1eef8;font-size:14px;transition:border-color .2s,box-shadow .2s;}
+.field:focus{outline:none;border-color:rgba(233,196,106,.55);box-shadow:0 0 0 4px rgba(233,196,106,.12);}
+.field::placeholder{color:#6b6478;}
+select.field{appearance:none;}
+textarea.field{resize:vertical;}
+.btn{transition:transform .18s,box-shadow .18s,filter .18s;}
+.btn:active{transform:scale(.985);}
+.btn:disabled{opacity:.55;cursor:not-allowed;}
+.btn-royal{background:linear-gradient(135deg,#7c3aed,#4c1d95 55%,#3b0764);border:1px solid rgba(233,196,106,.35);box-shadow:0 10px 30px -10px rgba(124,58,237,.55);color:#fff;}
+.btn-royal:hover:not(:disabled){filter:brightness(1.07);}
+.btn-ghost{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);color:#d6d1e2;}
+.btn-ghost:hover{background:rgba(255,255,255,.09);}
+.seg{display:flex;background:rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:4px;gap:4px;}
+.seg button{flex:1;padding:9px 8px;border-radius:10px;font-size:12.5px;font-weight:700;color:#9aa0ae;transition:all .2s;background:transparent;}
+.seg button.on{background:linear-gradient(135deg,#6d28d9,#4c1d95);color:#fff;}
+.langbtn{flex:1;padding:8px 4px;border-radius:10px;font-size:12px;font-weight:700;border:1px solid rgba(255,255,255,.1);color:#a5a0b5;background:rgba(0,0,0,.35);transition:.2s;}
+.langbtn.on{background:linear-gradient(135deg,#0f5257,#114b4f);color:#fff;border-color:rgba(34,211,238,.5);}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;border:1px solid;}
+.b-done{color:#6ee7b7;background:rgba(16,185,129,.12);border-color:rgba(16,185,129,.35);}
+.b-run{color:#93c5fd;background:rgba(59,130,246,.12);border-color:rgba(59,130,246,.35);}
+.b-fail{color:#fca5a5;background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.35);}
+.b-warn{color:#fcd34d;background:rgba(245,158,11,.12);border-color:rgba(245,158,11,.35);}
+.b-mute{color:#94a3b8;background:rgba(148,163,184,.1);border-color:rgba(148,163,184,.3);}
+.pbar{height:8px;background:rgba(255,255,255,.08);border-radius:999px;overflow:hidden;}
+.pbar>i{display:block;height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#7c3aed,#a78bfa,#f6d78a);box-shadow:0 0 14px rgba(167,139,250,.6);transition:width .5s cubic-bezier(.22,1,.36,1);}
+.term{background:rgba(0,0,0,.72);border:1px solid rgba(255,255,255,.08);border-radius:14px;font-family:'Fira Code',monospace;}
+.term-head{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,.06);background:rgba(255,255,255,.03);border-radius:14px 14px 0 0;}
+.dot{width:9px;height:9px;border-radius:50%;}
+.logline{padding:3px 0;font-size:11.5px;line-height:1.55;color:#cbd5e1;padding-right:8px;margin-right:4px;word-break:break-word;}
+.a4{background:#fff;color:#0f172a;border-radius:10px;padding:26px 24px;margin-bottom:14px;box-shadow:0 18px 44px -18px rgba(0,0,0,.55);line-height:1.9;page-break-after:always;}
+.a4:last-child{page-break-after:auto;margin-bottom:0;}
+.a4 h1,.a4 h2{color:#0f5257;}
+.a4 h2{font-weight:800;border-bottom:2px solid #0f5257;padding-bottom:6px;margin-bottom:12px;font-size:17px;}
+.a4 p{font-size:14px;text-align:justify;margin-bottom:10px;}
+.a4 .qbox{background:#f0fdfa;border-right:4px solid #0f5257;padding:8px 12px;margin:8px 0 12px;font-size:13px;border-radius:6px;}
+#toasts{position:fixed;top:66px;left:50%;transform:translateX(-50%);z-index:100;display:flex;flex-direction:column;gap:8px;width:min(92vw,420px);pointer-events:none;}
+.toast{pointer-events:auto;padding:11px 14px;border-radius:14px;font-size:13px;font-weight:600;backdrop-filter:blur(12px);border:1px solid;}
+.toast.ok{background:rgba(6,78,59,.85);border-color:rgba(52,211,153,.45);color:#a7f3d0;}
+.toast.err{background:rgba(127,29,29,.85);border-color:rgba(248,113,113,.45);color:#fecaca;}
+.toast.info{background:rgba(30,27,75,.85);border-color:rgba(139,92,246,.45);color:#ddd6fe;}
+.spinner{display:inline-block;width:15px;height:15px;border:2px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;}
+@keyframes spin{to{transform:rotate(360deg);}}
+.tabbtn{display:flex;align-items:center;gap:6px;padding:8px 14px;border-radius:12px;font-size:13px;font-weight:700;color:#9aa0ae;transition:.2s;background:transparent;}
+.tabbtn.on{background:linear-gradient(135deg,#6d28d9,#4c1d95);color:#fff;}
+.bnav{position:fixed;bottom:0;left:0;right:0;z-index:60;background:rgba(6,3,12,.9);backdrop-filter:blur(18px);border-top:1px solid rgba(255,255,255,.07);display:flex;padding:6px 8px calc(6px + env(safe-area-inset-bottom));gap:4px;}
+.bnavbtn{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;border-radius:12px;font-size:10px;font-weight:700;color:#8b8698;background:transparent;transition:.2s;}
+.bnavbtn.on{color:#fff;background:rgba(124,58,237,.25);}
+.stat-card{background:linear-gradient(145deg,rgba(30,20,50,.7),rgba(10,5,20,.7));border:1px solid rgba(255,255,255,.06);border-top:2px solid rgba(233,196,106,.4);}
+::-webkit-scrollbar{width:8px;height:8px;}
+::-webkit-scrollbar-thumb{background:rgba(124,58,237,.5);border-radius:8px;}
+</style>
+</head>
+<body>
+<div id="toasts"></div>
+<header class="sticky top-0 z-50 bg-[#06030c]/85 backdrop-blur-xl border-b border-white/5">
+<div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+  <div class="flex items-center gap-2.5">
+    <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-600 to-yellow-500 flex items-center justify-center font-black text-black text-base">Q6</div>
+    <div><div class="font-black text-base gold leading-tight">QUREO V6</div><div class="text-[9px] text-gray-500 font-code tracking-widest">RESEARCH STUDIO</div></div>
+  </div>
+  <nav class="hidden md:flex items-center gap-1 bg-black/40 border border-white/5 rounded-2xl p-1">
+    <button data-tab="research" class="tabbtn on" onclick="setTab('research')">📄 البحث</button>
+    <button data-tab="history" class="tabbtn" onclick="setTab('history')">📋 السجل</button>
+    <button data-tab="stats" class="tabbtn" onclick="setTab('stats')">📊 الإحصائيات</button>
+    <button data-tab="settings" class="tabbtn" onclick="setTab('settings')">⚙️ الإعدادات</button>
+  </nav>
+  <div class="flex items-center gap-2 bg-black/50 border border-white/10 rounded-full px-3 py-1.5">
+    <span id="connDot" class="w-2 h-2 rounded-full bg-green-400"></span>
+    <span id="connText" class="text-[11px] font-bold font-code text-green-300">متصل</span>
+  </div>
+</div>
+</header>
+<main class="max-w-6xl mx-auto px-4 py-5">
+<section id="v-research">
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+  <div class="lg:col-span-5 glass rounded-2xl p-5 flex flex-col">
+    <div class="flex items-center gap-2 mb-3">
+      <span class="text-2xl">📄</span>
+      <div><h2 class="font-extrabold text-lg gold leading-tight">استوديو مشروع البكالوريا</h2><p class="text-[10.5px] text-gray-500">15-16 صفحة A4 • 3000-5000 كلمة</p></div>
+    </div>
+    <div class="seg mb-3">
+      <button id="m-express" class="on" onclick="setMode('express')">⚡ Express</button>
+      <button id="m-guided" onclick="setMode('guided')">🎓 Guided</button>
+    </div>
+    <label class="block text-[13px] font-bold mb-1">المادة *</label>
+    <select id="rSubject" class="field mb-3" onchange="loadTopics()">
+      <option>اللغة العربية</option><option>التاريخ</option><option>اللغة الإنجليزية</option>
+      <option>الرياضيات</option><option>العلوم المتكاملة</option><option>البرمجة</option>
+    </select>
+    <label class="block text-[13px] font-bold mb-1">عنوان البحث *</label>
+    <input id="rTitle" class="field mb-2" placeholder="اكتب عنوان البحث أو اختر من الموضوعات...">
+    <details class="mb-3 bg-black/40 border border-white/5 rounded-xl p-2">
+      <summary class="text-[11.5px] text-cyan-300 font-bold cursor-pointer">📌 10 موضوعات استرشادية</summary>
+      <div id="topicsList" class="mt-2 space-y-1"></div>
+    </details>
+    <label class="block text-[13px] font-bold mb-1">الأسئلة الفرعية (اختياري)</label>
+    <textarea id="rSub" class="field h-14 mb-3" placeholder="سؤال فرعي في كل سطر..."></textarea>
+    <label class="block text-[13px] font-bold mb-1">أسماء الفريق (2-5 طلاب) *</label>
+    <textarea id="rTeam" class="field h-16 mb-1.5" placeholder="Walid, محمد, سارة, عمر, ليلى"></textarea>
+    <div class="flex justify-between mb-3">
+      <span id="teamCount" class="text-[11px] font-bold text-amber-400">0 / 5 طلاب</span>
+      <span class="text-[10px] text-gray-600">5 أسماء = الهيكل الرسمي الكامل</span>
+    </div>
+    <label class="block text-[13px] font-bold mb-1">لغة المخرجات</label>
+    <div class="flex gap-1.5 mb-4">
+      <button onclick="setLang('العربية',this)" class="langbtn on">العربية</button>
+      <button onclick="setLang('English',this)" class="langbtn">English</button>
+      <button onclick="setLang('Français',this)" class="langbtn">Français</button>
+    </div>
+    <button id="genBtn" onclick="startResearch()" class="btn btn-royal w-full py-3 rounded-xl font-extrabold mt-auto flex items-center justify-center gap-2">⚡ توليد المشروع الآن</button>
+  </div>
+  <div class="lg:col-span-7 glass rounded-2xl p-5 flex flex-col">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="font-extrabold text-lg">غرفة العمليات</h2>
+      <span id="rStatusBadge" class="badge b-mute">جاهز</span>
+    </div>
+    <div class="flex justify-between text-[10.5px] text-gray-400 mb-1 font-code"><span>PROGRESS</span><span id="rPct">0%</span></div>
+    <div class="pbar mb-2"><i id="rBar"></i></div>
+    <div id="rStep" class="text-xs text-purple-300 mb-3 min-h-[18px]">في انتظار بدء التوليد...</div>
+    <div class="term flex flex-col overflow-hidden flex-1" style="min-height:240px">
+      <div class="term-head">
+        <span class="dot bg-red-500/80"></span><span class="dot bg-yellow-500/80"></span><span class="dot bg-green-500/80"></span>
+        <span class="text-[10.5px] text-gray-500 font-code mr-1">agent.log</span>
+        <button id="rStopBtn" onclick="stopResearch()" class="hidden ms-auto text-[11px] font-bold text-red-300 bg-red-900/40 border border-red-500/40 rounded-lg px-2.5 py-1">■ إيقاف</button>
+      </div>
+      <div id="rLogs" class="p-3 overflow-y-auto font-code text-gray-300 flex-1" style="max-height:280px">
+        <div class="logline text-gray-600">&gt; في انتظار الأوامر...</div>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="rWrap" class="hidden mt-5">
+  <div class="glass rounded-2xl p-4 mb-4 flex flex-wrap items-center justify-between gap-3 border border-yellow-500/25">
+    <div class="min-w-0">
+      <div id="complianceBox" class="flex flex-wrap gap-1.5 mb-2"></div>
+      <div id="rMeta" class="text-[11.5px] text-gray-400 break-words"></div>
+    </div>
+    <div class="flex gap-2 shrink-0 flex-wrap">
+      <button onclick="dlPDF()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-red-300">PDF</button>
+      <button onclick="dlDocx()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-blue-300">Word (docx)</button>
+      <button onclick="dlPPT()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-orange-300">PowerPoint</button>
+    </div>
+  </div>
+  <div class="bg-[#0b0713] border border-white/5 rounded-2xl p-3"><div id="printArea"></div></div>
+</div>
+</section>
+<section id="v-history" class="hidden">
+<div class="flex items-center justify-between mb-4">
+  <div><h2 class="text-xl font-extrabold gold">سجل المهام</h2><p class="text-[11px] text-gray-500">اضغط على أي مهمة لعرضها وتحميلها</p></div>
+  <button onclick="loadHistory()" class="btn btn-ghost px-4 py-2 rounded-xl text-xs font-bold">↻ تحديث</button>
+</div>
+<div id="hList" class="space-y-3"></div>
+<div id="hDetail" class="hidden mt-5 glass rounded-2xl p-4 border border-purple-500/30">
+  <div class="flex items-center justify-between mb-3">
+    <div class="flex items-center gap-2"><span class="font-code text-[11px] text-gray-500" id="hId"></span><span id="hBadge"></span></div>
+    <button onclick="closeDetail()" class="btn btn-ghost w-8 h-8 rounded-full text-gray-300 text-lg">×</button>
+  </div>
+  <div id="hActs" class="flex flex-wrap gap-2 mb-4"></div>
+  <div id="hBody"></div>
+  <details class="mt-4"><summary class="cursor-pointer text-xs font-bold text-cyan-300">سجل التنفيذ</summary>
+    <div id="hLogs" class="term p-3 mt-2 max-h-40 overflow-auto"></div></details>
+</div>
+</section>
+<section id="v-stats" class="hidden">
+<h2 class="text-xl font-extrabold gold mb-4">إحصائيات حقيقية</h2>
+<div id="statsGrid" class="grid grid-cols-2 md:grid-cols-3 gap-3"></div>
+</section>
+<section id="v-settings" class="hidden">
+<h2 class="text-xl font-extrabold gold mb-4">الإعدادات</h2>
+<div class="glass rounded-2xl p-5 max-w-xl">
+  <label class="block text-[13px] font-bold mb-1">أسماء الفريق الافتراضية</label>
+  <input id="sTeam" class="field mb-3" placeholder="Walid, محمد, سارة, عمر, ليلى">
+  <label class="block text-[13px] font-bold mb-1">المادة الافتراضية</label>
+  <select id="sSubject" class="field mb-3">
+    <option>اللغة العربية</option><option>التاريخ</option><option>اللغة الإنجليزية</option>
+    <option>الرياضيات</option><option>العلوم المتكاملة</option><option>البرمجة</option>
+  </select>
+  <button onclick="saveSettings()" class="btn btn-royal w-full py-3 rounded-xl font-extrabold">حفظ الإعدادات</button>
+</div>
+</section>
+</main>
+<nav class="bnav md:hidden">
+  <button data-tab="research" class="bnavbtn on" onclick="setTab('research')">📄<span>البحث</span></button>
+  <button data-tab="history" class="bnavbtn" onclick="setTab('history')">📋<span>السجل</span></button>
+  <button data-tab="stats" class="bnavbtn" onclick="setTab('stats')">📊<span>الإحصائيات</span></button>
+  <button data-tab="settings" class="bnavbtn" onclick="setTab('settings')">⚙️<span>الإعدادات</span></button>
+</nav>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SM={created:['b-mute','جديد'],running:['b-run','قيد التنفيذ'],stopping:['b-warn','جاري الإيقاف'],stopped:['b-warn','متوقف'],completed:['b-done','مكتمل'],failed:['b-fail','فشل'],interrupted:['b-warn','منقطع']};
+const badge=s=>{const m=SM[s]||['b-mute',s||'—'];return '<span class="badge '+m[0]+'">'+m[1]+'</span>';};
+const isActive=s=>['created','running','stopping'].includes(s);
+const relTime=iso=>{if(!iso)return '';const d=new Date(iso),df=Math.floor((Date.now()-d)/1000);if(df<60)return 'الآن';if(df<3600)return 'منذ '+Math.floor(df/60)+' د';if(df<86400)return 'منذ '+Math.floor(df/3600)+' س';return 'منذ '+Math.floor(df/86400)+' ي';};
+function toast(msg,type='info',ms=3500){const box=$('toasts');if(!box)return;const el=document.createElement('div');el.className='toast '+type;el.textContent=msg;box.appendChild(el);setTimeout(()=>{el.style.opacity='0';setTimeout(()=>el.remove(),300);},ms);}
+let mode='express',lang='العربية',pollIv=null,activeId=null,rData=null,hTasks=[];
+function setTab(t){['research','history','stats','settings'].forEach(k=>{$('v-'+k).classList.toggle('hidden',k!==t);document.querySelectorAll('[data-tab="'+k+'"]').forEach(b=>b.classList.toggle('on',k===t));});if(t==='history')loadHistory();if(t==='stats')loadStats();if(t==='settings')loadSettings();window.scrollTo(0,0);}
+function setMode(m){mode=m;$('m-express').classList.toggle('on',m==='express');$('m-guided').classList.toggle('on',m==='guided');}
+function setLang(l,b){lang=l;document.querySelectorAll('.langbtn').forEach(x=>x.classList.remove('on'));b.classList.add('on');}
+function updateTeamCount(){const names=$('rTeam').value.split(/[,\n،;]+/).map(s=>s.trim()).filter(Boolean);const el=$('teamCount');el.textContent=names.length+' / 5 طلاب';el.className='text-[11px] font-bold '+(names.length===5?'text-green-400':names.length>5?'text-red-400':'text-amber-400');}
+$('rTeam').addEventListener('input',updateTeamCount);
+async function loadTopics(){try{const r=await fetch('/api/research/topics?subject='+encodeURIComponent($('rSubject').value));const d=await r.json();$('topicsList').innerHTML=(d.topics||[]).map(t=>'<button type="button" onclick="pickTopic(this)" data-topic="'+esc(t)+'" class="block w-full text-right text-[11.5px] text-gray-300 hover:text-white hover:bg-white/5 rounded-lg px-2 py-1.5">'+esc(t)+'</button>').join('');}catch(e){}}
+function pickTopic(b){$('rTitle').value=b.dataset.topic;toast('تم اختيار الموضوع','ok',1500);}
+function setGenBusy(b){const btn=$('genBtn');btn.disabled=!!b;btn.innerHTML=b?'<span class="spinner"></span> جاري التوليد...':'⚡ توليد المشروع الآن';}
+function updateResearchUI(task,logs){const pct=Math.max(0,Math.min(100,Number(task.progress||0)));$('rBar').style.width=pct+'%';$('rPct').textContent=pct+'%';const m=SM[task.status]||['b-mute',task.status];$('rStatusBadge').className='badge '+m[0];$('rStatusBadge').textContent=m[1];const last=logs.length?logs[logs.length-1].message:'';$('rStep').textContent=last||'...';const box=$('rLogs');box.innerHTML=logs.slice(-60).map(l=>{const t=l.created_at?new Date(l.created_at).toLocaleTimeString('en-GB',{hour12:false}):'';return '<div class="logline"><span style="color:#64748b">['+t+']</span> '+esc(l.message)+'</div>';}).join('')||'<div class="logline text-gray-600">&gt; ...</div>';box.scrollTop=box.scrollHeight;$('rStopBtn').classList.toggle('hidden',!isActive(task.status));}
+function startPollResearch(id){activeId=id;if(pollIv)clearInterval(pollIv);pollIv=setInterval(async()=>{try{const r=await fetch('/api/tasks/'+id);if(r.status===404){clearInterval(pollIv);pollIv=null;setGenBusy(false);toast('المهمة غير موجودة','err');return;}const d=await r.json();const task=d.task,logs=d.logs||[];updateResearchUI(task,logs);if(task.status==='completed'){clearInterval(pollIv);pollIv=null;setGenBusy(false);activeId=null;try{const res=JSON.parse(task.checkpoint_data).result;renderResearch(res);}catch(e){toast('تعذر قراءة الناتج','err');}toast('تم توليد المشروع بنجاح ✓','ok');}else if(task.status==='failed'){clearInterval(pollIv);pollIv=null;setGenBusy(false);activeId=null;toast('فشل التوليد: '+(task.error||'خطأ'),'err',5000);}else if(task.status==='stopped'||task.status==='interrupted'){clearInterval(pollIv);pollIv=null;setGenBusy(false);activeId=null;toast('تم إيقاف المهمة','info');}}catch(e){}},1500);}
+async function startResearch(){const title=$('rTitle').value.trim();if(!title){toast('اكتب عنوان البحث','err');$('rTitle').focus();return;}const teamRaw=$('rTeam').value.trim();const names=teamRaw.split(/[,\n،;]+/).map(s=>s.trim()).filter(Boolean);if(names.length<2){toast('أدخل اسمين على الأقل','err');$('rTeam').focus();return;}if(names.length>5){toast('الحد الأقصى 5 طلاب','err');return;}setGenBusy(true);$('rWrap').classList.add('hidden');$('rLogs').innerHTML='<div class="logline text-gray-600">&gt; إرسال البيانات...</div>';$('rBar').style.width='0%';$('rPct').textContent='0%';$('rStatusBadge').className='badge b-run';$('rStatusBadge').textContent='قيد التنفيذ';$('rStopBtn').classList.remove('hidden');try{const r=await fetch('/api/research',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,sub_questions:$('rSub').value.trim(),subject:$('rSubject').value,output_language:lang,team:teamRaw,mode})});const d=await r.json();if(!d.success){setGenBusy(false);toast(d.error||'تعذر بدء المهمة','err');return;}localStorage.setItem('active_task',JSON.stringify({id:d.task_id,ts:Date.now()}));startPollResearch(d.task_id);}catch(e){setGenBusy(false);toast('تعذر الاتصال بالسيرفر','err');}}
+async function stopResearch(){if(!activeId)return;try{await fetch('/api/tasks/'+activeId+'/stop',{method:'POST'});toast('تم إرسال طلب الإيقاف','info',2000);}catch(e){toast('تعذر الإيقاف','err');}}
+function renderPaper(d){const pages=[];const cover=d.cover||{};const team=(cover.team||[]).map(x=>'<div>• '+esc(x)+'</div>').join('');
+pages.push('<div class="a4" style="text-align:center;padding-top:40px"><div style="color:#0f5257;font-weight:800;font-size:15px">'+esc(cover.ministry||'وزارة التربية والتعليم والتعليم الفني')+'</div><div style="color:#475569;font-size:13px;margin-top:4px">'+esc(cover.directorate||'')+'</div><div style="color:#334155;font-size:13.5px;margin-top:6px">'+esc(cover.grade||'الصف الثاني الثانوي - نظام البكالوريا')+'</div><div style="color:#64748b;font-size:12.5px">العام الدراسي: '+esc(cover.academic_year||'2026 / 2027')+'</div><div style="margin:32px auto;max-width:520px;padding:24px;border:2px solid #0f5257;border-radius:14px;background:#f8fafc"><div style="color:#0f5257;font-weight:700;font-size:13.5px;margin-bottom:8px">مادة: '+esc(d.subject||'')+'</div><h1 style="font-size:24px;font-weight:900;line-height:1.5;color:#0f172a">'+esc(d.title||'')+'</h1></div><div style="font-weight:800;color:#0f5257;font-size:14px;margin-bottom:8px">فريق البحث</div><div style="font-size:13.5px;line-height:1.95;color:#1e293b;display:inline-block;text-align:right">'+team+'</div>'+(cover.supervisor?'<div style="margin-top:30px;font-size:12.5px;color:#64748b">'+esc(cover.supervisor)+'</div>':'')+'</div>');
+pages.push('<div class="a4"><h2>فهرس البحث</h2><ol style="padding-right:22px;line-height:2.1;font-size:14px">'+(d.index||[]).map(i=>'<li>'+esc(i)+'</li>').join('')+'</ol></div>');
+pages.push('<div class="a4"><h2>المقدمة المشتركة</h2><p>'+esc(d.introduction||'').replace(/\n/g,'<br>')+'</p></div>');
+(d.individual_research||[]).forEach((s,i)=>{const pts=(s.key_points&&s.key_points.length)?'<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;margin-top:10px"><b style="color:#0f5257;font-size:13.5px">أهم النقاط:</b><ul style="list-style:disc;padding-right:20px;margin-top:6px;font-size:13.5px;line-height:1.8">'+s.key_points.map(k=>'<li>'+esc(k)+'</li>').join('')+'</ul></div>':'';pages.push('<div class="a4"><div style="font-size:12px;color:#64748b;display:flex;justify-content:space-between;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;margin-bottom:12px"><span>مشروع بكالوريا — '+esc(d.subject||'')+'</span><span>بحث فردي '+(i+1)+' من '+(d.individual_research||[]).length+'</span></div><h2>'+(i+1)+'. '+esc(s.heading||s.question||'')+'</h2><div style="background:#f0fdfa;border-right:4px solid #0f5257;padding:8px 12px;margin:8px 0 12px;font-size:13px;border-radius:6px"><b>الطالب:</b> '+esc(s.student_name||'')+'<br><b>السؤال الفرعي:</b> '+esc(s.question||'')+'</div>'+(s.paragraphs||[]).map(p=>'<p>'+esc(p).replace(/\n/g,'<br>')+'</p>').join('')+pts+'<div style="font-size:11.5px;color:#64748b;margin-top:8px">عدد كلمات البحث الفردي: '+esc(s.word_count||0)+'</div></div>');});
+pages.push('<div class="a4"><h2>الخلاصة والنتائج والتوصيات</h2><p>'+esc(d.conclusion||'').replace(/\n/g,'<br>')+'</p></div>');
+pages.push('<div class="a4"><h2>المراجع والمصادر</h2><ol style="padding-right:22px;font-size:13.5px;line-height:2">'+(d.references||[]).map(r=>'<li>'+esc(r)+'</li>').join('')+'</ol><div style="margin-top:18px;padding:12px 14px;background:#fffbeb;border:1px solid #f59e0b;border-radius:10px;font-size:12.5px;line-height:1.8"><b style="color:#b45309">إقرار استخدام أدوات الذكاء الاصطناعي:</b><br>'+esc(d.ai_disclosure||'')+'</div></div>');
+return pages.join('');}
+function renderResearch(d){rData=d;$('rWrap').classList.remove('hidden');const mc=d.ministry_compliance||{ok:false,stats:{}};const st=mc.stats||{};const chips=[];chips.push('<span class="badge '+(st.total_words>=3000&&st.total_words<=5000?'b-done':'b-warn')+'">📝 '+(st.total_words||0)+' كلمة</span>');chips.push('<span class="badge '+(st.estimated_pages>=15&&st.estimated_pages<=16?'b-done':'b-warn')+'">📄 ~'+(st.estimated_pages||0)+' صفحة</span>');chips.push('<span class="badge '+(st.student_count>=2&&st.student_count<=5?'b-done':'b-warn')+'">👥 '+(st.student_count||0)+' طلاب</span>');chips.push('<span class="badge '+(st.references>=3?'b-done':'b-warn')+'">📚 '+(st.references||0)+' مراجع</span>');chips.push('<span class="badge '+(mc.ok?'b-done':'b-warn')+'">'+(mc.ok?'✓ مطابق للوزارة':'⚠ يحتاج مراجعة')+'</span>');$('complianceBox').innerHTML=chips.join('');$('rMeta').textContent=(d.warnings&&d.warnings.length)?('⚠ '+d.warnings.join(' • ')):'لا توجد تحذيرات';$('printArea').innerHTML=renderPaper(d);$('rWrap').scrollIntoView({behavior:'smooth'});}
+function dlPDF(){if(!rData)return toast('لا يوجد مشروع','err');toast('جاري تجهيز PDF...','info',2000);html2pdf().set({margin:6,filename:'مشروع_بحث_'+((rData.subject||'بكالوريا').replace(/\s+/g,'_'))+'.pdf',html2canvas:{scale:2,useCORS:true},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'}}).from($('printArea')).save();}
+async function dlDocx(){if(!activeId)return toast('لا يوجد مشروع','err');try{const r=await fetch('/api/tasks/'+activeId+'/docx');if(!r.ok){toast('تعذر تحميل Word','err');return;}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='مشروع_بحث_'+((rData&&rData.subject)||'بكالوريا')+'.docx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}catch(e){toast('تعذر التحميل','err');}}
+async function dlPPT(){if(!rData)return toast('لا يوجد مشروع','err');try{const p=new PptxGenJS();p.rtlMode=true;const cover=p.addSlide();cover.background={color:'0F5257'};cover.addText(rData.title||'مشروع بحث',{x:0.5,y:1.7,w:9,h:1.3,fontSize:28,bold:true,color:'FFFFFF',align:'center'});cover.addText('المادة: '+(rData.subject||'')+' — الصف الثاني الثانوي',{x:0.5,y:3.2,w:9,h:0.8,fontSize:17,color:'E2E8F0',align:'center'});let slides=rData.slides||[];if(!slides.length){slides=[{slide_title:'أقسام المشروع',bullets:(rData.individual_research||[]).map(s=>s.heading||s.question||'').filter(Boolean).slice(0,6)}];if(rData.conclusion)slides.push({slide_title:'الخلاصة والنتائج',bullets:[String(rData.conclusion).slice(0,300)]});}slides.forEach(s=>{const sl=p.addSlide();sl.addText(s.slide_title||'',{x:0.5,y:0.35,w:9,h:0.8,fontSize:23,bold:true,color:'0F5257',align:'right'});sl.addText((s.bullets||[]).slice(0,7).map(b=>({text:String(b),options:{bullet:true,fontSize:16,color:'1F2937'}})),{x:0.7,y:1.3,w:8.6,h:4.3,align:'right',valign:'top'});});await p.writeFile({fileName:'عرض_تقديمي_'+((rData.subject||'بحث').replace(/\s+/g,'_'))+'.pptx'});}catch(e){toast('تعذر إنشاء PowerPoint','err');}}
+async function loadHistory(){try{const r=await fetch('/api/tasks');const d=await r.json();hTasks=d.tasks||[];renderHistory();}catch(e){$('hList').innerHTML='<p class="text-red-300 text-sm text-center py-8">تعذر تحميل السجل</p>';}}
+function renderHistory(){const arr=hTasks;if(!arr.length){$('hList').innerHTML='<div class="glass rounded-2xl p-8 text-center text-gray-500 text-sm">لا توجد مهام</div>';return;}$('hList').innerHTML=arr.map(t=>'<div onclick="viewTask(\''+t.id+'\')" class="glass rounded-2xl p-4 cursor-pointer border border-white/5 hover:border-purple-500/40 transition"><div class="flex justify-between items-center mb-1.5"><div class="flex items-center gap-2">'+badge(t.status)+'<span class="font-code text-[10.5px] text-gray-500">'+esc(t.id)+'</span></div><span class="text-[11px] text-gray-500">'+relTime(t.created_at)+'</span></div><div class="text-[13.5px] font-bold text-gray-100 truncate">'+(t.kind==='research'?'📄':'💻')+' '+esc(t.title||'مهمة')+'</div></div>').join('');}
+function closeDetail(){$('hDetail').classList.add('hidden');if(pollIv){clearInterval(pollIv);pollIv=null;}}
+async function viewTask(id){try{const r=await fetch('/api/tasks/'+id);const d=await r.json();const task=d.task,logs=d.logs||[];if(!task)return toast('المهمة غير موجودة','err');$('hDetail').classList.remove('hidden');$('hId').textContent=id;$('hBadge').innerHTML=badge(task.status);$('hLogs').innerHTML=logs.map(l=>'<div class="logline">'+esc(l.message)+'</div>').join('')||'<span class="text-gray-600 text-xs">لا توجد سجلات</span>';const body=$('hBody'),acts=$('hActs');body.innerHTML='';acts.innerHTML='';if(pollIv){clearInterval(pollIv);pollIv=null;}if(task.status==='completed'&&task.checkpoint_data){let result=null;try{result=JSON.parse(task.checkpoint_data).result;}catch(e){}if(result&&result.individual_research){rData=result;activeId=id;body.innerHTML='<div class="bg-white/5 rounded-2xl p-3"><div id="hPaper">'+renderPaper(result)+'</div></div>';acts.innerHTML='<button onclick="dlPDFFrom(\'hPaper\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-red-300">PDF</button><button onclick="dlDocxFromTask(\''+id+'\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-blue-300">Word (docx)</button><button onclick="dlPPT()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-orange-300">PowerPoint</button>';}else if(result){body.innerHTML='<div class="bg-black/55 p-4 rounded-2xl border border-green-500/30"><div class="text-green-400 font-bold mb-2">'+esc(result.language||'')+' ('+esc(result.confidence||0)+'%)</div><pre dir="ltr" class="text-left bg-black p-3 rounded text-cyan-300 overflow-auto">'+esc(result.proposed_solution||'')+'</pre><p class="text-sm text-gray-300 mt-2">'+esc(result.explanation||'')+'</p></div>';}}else if(isActive(task.status)){body.innerHTML='<p class="text-blue-300 text-sm text-center py-4">⏳ جاري التنفيذ...</p>';pollIv=setInterval(async()=>{const pr=await fetch('/api/tasks/'+id);const pd=await pr.json();$('hLogs').innerHTML=(pd.logs||[]).map(l=>'<div class="logline">'+esc(l.message)+'</div>').join('');if(!isActive(pd.task.status)){clearInterval(pollIv);pollIv=null;viewTask(id);}},1500);}else{body.innerHTML='<p class="text-red-300 text-sm text-center py-4">'+esc(task.error||'لم تكتمل')+'</p>';}$('hDetail').scrollIntoView({behavior:'smooth'});}catch(e){toast('تعذر عرض المهمة','err');}}
+function dlPDFFrom(elId){html2pdf().set({margin:6,filename:'مشروع_بحث.pdf',html2canvas:{scale:2},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'}}).from($(elId)).save();}
+async function dlDocxFromTask(tid){try{const r=await fetch('/api/tasks/'+tid+'/docx');if(!r.ok){toast('تعذر تحميل Word','err');return;}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='مشروع_بحث_'+tid+'.docx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}catch(e){toast('تعذر التحميل','err');}}
+async function loadStats(){try{const r=await fetch('/api/stats');const d=await r.json();const cards=[['إجمالي المهام',d.total,'📋'],['مكتملة',d.completed,'✅'],['فاشلة',d.failed,'❌'],['جارية',d.running,'⏳'],['نسبة النجاح',d.success_rate+'%','📈'],['إجمالي الكلمات',d.total_words,'📝'],['المادة الأكثر',d.most_used_subject||'—','📚'],['متوسط المدة',d.avg_duration_seconds+' ث','⏱️']];$('statsGrid').innerHTML=cards.map(c=>'<div class="stat-card rounded-2xl p-4"><div class="text-2xl mb-1">'+c[2]+'</div><div class="text-[11px] text-gray-400 font-code">'+c[0]+'</div><div class="text-xl font-extrabold mt-0.5">'+esc(String(c[1]))+'</div></div>').join('');}catch(e){$('statsGrid').innerHTML='<p class="text-red-300 text-sm">تعذر التحميل</p>';}}
+async function loadSettings(){try{const r=await fetch('/api/settings');const d=await r.json();$('sTeam').value=d.default_team||'';$('sSubject').value=d.default_subject||'اللغة العربية';}catch(e){}}
+async function saveSettings(){try{const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({default_team:$('sTeam').value,default_subject:$('sSubject').value})});const d=await r.json();if(d.success)toast('تم حفظ الإعدادات ✓','ok',2000);}catch(e){toast('تعذر الحفظ','err');}}
+async function pingHealth(){try{const r=await fetch('/health');const ok=r.ok;$('connDot').className='w-2 h-2 rounded-full '+(ok?'bg-green-400':'bg-red-400');$('connText').textContent=ok?'متصل':'غير متصل';$('connText').className='text-[11px] font-bold font-code '+(ok?'text-green-300':'text-red-300');}catch(e){$('connDot').className='w-2 h-2 rounded-full bg-red-400';$('connText').textContent='غير متصل';$('connText').className='text-[11px] font-bold font-code text-red-300';}}
+async function autoResume(){try{const raw=localStorage.getItem('active_task');if(!raw)return;const obj=JSON.parse(raw);if(!obj.id||Date.now()-Number(obj.ts||0)>30*60*1000){localStorage.removeItem('active_task');return;}const r=await fetch('/api/tasks/'+obj.id);if(!r.ok){localStorage.removeItem('active_task');return;}const d=await r.json();if(isActive(d.task.status)){setTab('research');setGenBusy(true);startPollResearch(obj.id);toast('استئناف متابعة مهمة جارية','info');}else{localStorage.removeItem('active_task');if(d.task.status==='completed')toast('لديك مهمة مكتملة — افتح السجل','info',5000);}}catch(e){localStorage.removeItem('active_task');}}
+setTab('research');setMode('express');updateTeamCount();loadTopics();pingHealth();setInterval(pingHealth,15000);autoResume();
+</script>
+</body>
+</html>

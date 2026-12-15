@@ -1,0 +1,101 @@
+"""SQLite schema v3 — tasks, logs, settings, research_cache."""
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from config import DB_PATH
+
+SCHEMA_VERSION = 3
+
+
+@contextmanager
+def get_db():
+    conn = sqlite3.connect(str(DB_PATH))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _ensure_column(db, table, column, definition):
+    cols = [r[1] for r in db.execute(f"PRAGMA table_info({table})").fetchall()]
+    if column not in cols:
+        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def init_db():
+    with get_db() as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS tasks (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL DEFAULT 'created',
+                progress INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                error TEXT,
+                checkpoint INTEGER NOT NULL DEFAULT 0,
+                checkpoint_data TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                started_at TEXT,
+                finished_at TEXT
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS task_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id TEXT NOT NULL,
+                message TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        for col, d in [
+            ("checkpoint", "INTEGER NOT NULL DEFAULT 0"),
+            ("checkpoint_data", "TEXT"),
+            ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("started_at", "TEXT"),
+            ("finished_at", "TEXT"),
+        ]:
+            _ensure_column(db, "tasks", col, d)
+        db.execute("CREATE INDEX IF NOT EXISTS idx_task_logs_task ON task_logs(task_id)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC)")
+
+
+def get_setting(key, default=None):
+    with get_db() as db:
+        row = db.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+
+def set_setting(key, value):
+    with get_db() as db:
+        db.execute(
+            "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            (key, str(value), now_iso())
+        )
+
+
+def get_all_settings():
+    with get_db() as db:
+        rows = db.execute("SELECT key, value FROM settings").fetchall()
+        return {r["key"]: r["value"] for r in rows}
