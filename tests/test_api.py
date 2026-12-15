@@ -28,7 +28,7 @@ class TestQureSolverAPI(unittest.TestCase):
 
         data = response.get_json()
         self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["service"], "QUREO Solver V6")
+        self.assertEqual(data["service"], "BahthLab by:waled")
 
     def test_create_task_requires_json(self):
         response = self.client.post(
@@ -39,11 +39,11 @@ class TestQureSolverAPI(unittest.TestCase):
         self.assertEqual(response.status_code, 415)
         self.assertIn("error", response.get_json())
 
-    @patch("app.tm.start_demo_task", return_value="task-123")
+    @patch("app.tm.start_ai_task", return_value="task-123")
     def test_create_task_success(self, mock_start):
         response = self.client.post(
             "/api/tasks",
-            json={},
+            json={"instructions": "solve it"},
             headers=self.headers()
         )
 
