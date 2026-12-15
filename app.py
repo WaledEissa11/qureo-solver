@@ -1,19 +1,22 @@
+import hmac
 import json
 import os
 import ipaddress
 from urllib.parse import urlparse
 from flask import Flask, jsonify, request, render_template, Response
-from config import HOST, PORT, GEMINI_MODEL
+from config import HOST, PORT, GEMINI_MODEL, MAX_CONTENT_LENGTH
 from database import init_db, get_db, get_all_settings, set_setting
 import task_manager as tm
 
 app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+app.config["MAX_CONTENT_LENGTH"] = MAX_CONTENT_LENGTH
 app.config["TEMPLATES_AUTO_RELOAD"] = True
 
 ALLOW_LAN = os.getenv("QUREO_ALLOW_LAN", "0") == "1"
 EXTRA_HOSTS = {h.strip().lower() for h in os.getenv("QUREO_EXTRA_HOSTS", "").split(",") if h.strip()}
 BASIC_AUTH = os.getenv("QUREO_BASIC_AUTH", "").strip()
+# fail closed: a tunnelled host must have auth unless explicitly waived
+ALLOW_TUNNEL_NO_AUTH = os.getenv("QUREO_ALLOW_TUNNEL_NO_AUTH", "0") == "1"
 
 
 def _is_private_ip(hostname):
@@ -23,6 +26,11 @@ def _is_private_ip(hostname):
                 or ip in ipaddress.ip_network("100.64.0.0/10"))
     except ValueError:
         return False
+
+
+def _tunnel_host(host_header):
+    _h = (host_header or "").strip().lower().split(':')[0]
+    return _h.endswith(('.pinggy.net', '.pinggy-free.link', '.pinggy.link'))
 
 
 def _extra_allowed(hostname):
@@ -67,11 +75,15 @@ def guard():
             netloc = ""
         if not _host_allowed(netloc):
             return jsonify({"error": "Origin not allowed"}), 403
+    exposed = _tunnel_host(request.host) or bool(EXTRA_HOSTS)
+    if exposed and not BASIC_AUTH and not ALLOW_TUNNEL_NO_AUTH:
+        return jsonify({"error": "Set QUREO_BASIC_AUTH before exposing the app through a tunnel"}), 403
     if request.path.startswith('/api/research/topics') or request.path == '/health':
         return
     if BASIC_AUTH:
         auth = request.authorization
-        if not auth or f"{auth.username}:{auth.password}" != BASIC_AUTH:
+        given = f"{auth.username}:{auth.password}".encode() if auth else b""
+        if not hmac.compare_digest(given, BASIC_AUTH.encode()):
             return Response("Authentication required", 401,
                             {"WWW-Authenticate": 'Basic realm="BahthLab"'})
 

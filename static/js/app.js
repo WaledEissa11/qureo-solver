@@ -1,76 +1,119 @@
-const menuBtn = document.getElementById("menuBtn");
-const sidebar = document.querySelector(".sidebar");
+/* BahthLab — واجهة الاستخدام: التابات، استوديو البحث، السجل، الإحصائيات، الإعدادات.
+   كل الدوال هنا عامة (global) لأن أزرار الـHTML بتناديها بـonclick. */
 
-menuBtn?.addEventListener("click", () => {
-    sidebar?.classList.toggle("open");
-});
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const SM={created:['b-mute','جديد'],running:['b-run','قيد التنفيذ'],stopping:['b-warn','جاري الإيقاف'],stopped:['b-warn','متوقف'],completed:['b-done','مكتمل'],failed:['b-fail','فشل'],interrupted:['b-warn','منقطع']};
+const badge=s=>{const m=SM[s]||['b-mute',s||'—'];return '<span class="badge '+m[0]+'">'+m[1]+'</span>';};
+const isActive=s=>['created','running','stopping'].includes(s);
+const relTime=iso=>{if(!iso)return '';const d=new Date(iso),df=Math.floor((Date.now()-d)/1000);if(df<60)return 'الآن';if(df<3600)return 'منذ '+Math.floor(df/60)+' د';if(df<86400)return 'منذ '+Math.floor(df/3600)+' س';return 'منذ '+Math.floor(df/86400)+' ي';};
+function toast(msg,type='info',ms=3500){const box=$('toasts');if(!box)return;const el=document.createElement('div');el.className='toast '+type;el.textContent=msg;box.appendChild(el);setTimeout(()=>{el.style.opacity='0';setTimeout(()=>el.remove(),300);},ms);}
+let mode='express',lang='العربية',pollIv=null,activeId=null,rData=null,hTasks=[];
+function setTab(t){['research','history','stats','settings'].forEach(k=>{$('v-'+k).classList.toggle('hidden',k!==t);document.querySelectorAll('[data-tab="'+k+'"]').forEach(b=>b.classList.toggle('on',k===t));});if(t==='history')loadHistory();if(t==='stats')loadStats();if(t==='settings')loadSettings();window.scrollTo(0,0);}
+function setMode(m){mode=m;$('m-express').classList.toggle('on',m==='express');$('m-guided').classList.toggle('on',m==='guided');}
+function setLang(l,b){lang=l;document.querySelectorAll('.langbtn').forEach(x=>x.classList.remove('on'));b.classList.add('on');}
+function updateTeamCount(){const names=$('rTeam').value.split(/[,\n،;]+/).map(s=>s.trim()).filter(Boolean);const el=$('teamCount');el.textContent=names.length+' / 5 طلاب';el.className='text-[11px] font-bold '+(names.length===5?'text-green-400':names.length>5?'text-red-400':'text-amber-400');}
+$('rTeam').addEventListener('input',updateTeamCount);
+async function loadTopics(){try{const r=await fetch('/api/research/topics?subject='+encodeURIComponent($('rSubject').value));const d=await r.json();$('topicsList').innerHTML=(d.topics||[]).map(t=>'<button type="button" onclick="pickTopic(this)" data-topic="'+esc(t)+'" class="block w-full text-right text-[11.5px] text-gray-300 hover:text-white hover:bg-white/5 rounded-lg px-2 py-1.5">'+esc(t)+'</button>').join('');}catch(e){}}
+function pickTopic(b){$('rTitle').value=b.dataset.topic;toast('تم اختيار الموضوع','ok',1500);}
+function setGenBusy(b){const btn=$('genBtn');btn.disabled=!!b;btn.innerHTML=b?'<span class="spinner"></span> جاري التوليد...':'⚡ توليد المشروع الآن';}
+function updateResearchUI(task,logs){const pct=Math.max(0,Math.min(100,Number(task.progress||0)));$('rBar').style.width=pct+'%';$('rPct').textContent=pct+'%';const m=SM[task.status]||['b-mute',task.status];$('rStatusBadge').className='badge '+m[0];$('rStatusBadge').textContent=m[1];const last=logs.length?logs[logs.length-1].message:'';$('rStep').textContent=last||'...';const box=$('rLogs');box.innerHTML=logs.slice(-60).map(l=>{const t=l.created_at?new Date(l.created_at).toLocaleTimeString('en-GB',{hour12:false}):'';return '<div class="logline"><span style="color:#64748b">['+t+']</span> '+esc(l.message)+'</div>';}).join('')||'<div class="logline text-gray-600">&gt; ...</div>';box.scrollTop=box.scrollHeight;$('rStopBtn').classList.toggle('hidden',!isActive(task.status));}
+function startPollResearch(id){activeId=id;if(pollIv)clearInterval(pollIv);pollIv=setInterval(async()=>{try{const r=await fetch('/api/tasks/'+id);if(r.status===404){clearInterval(pollIv);pollIv=null;setGenBusy(false);toast('المهمة غير موجودة','err');return;}const d=await r.json();const task=d.task,logs=d.logs||[];updateResearchUI(task,logs);if(task.status==='completed'){clearInterval(pollIv);pollIv=null;setGenBusy(false);activeId=null;try{const res=JSON.parse(task.checkpoint_data).result;activeId=id;renderResearch(res);}catch(e){toast('تعذر قراءة الناتج','err');}toast('تم توليد المشروع بنجاح ✓','ok');}else if(task.status==='failed'){clearInterval(pollIv);pollIv=null;setGenBusy(false);activeId=null;toast('فشل التوليد: '+(task.error||'خطأ'),'err',5000);}else if(task.status==='stopped'||task.status==='interrupted'){clearInterval(pollIv);pollIv=null;setGenBusy(false);activeId=null;toast('تم إيقاف المهمة','info');}}catch(e){}},1500);}
+async function startResearch(){const title=$('rTitle').value.trim();if(!title){toast('اكتب عنوان البحث','err');$('rTitle').focus();return;}const teamRaw=$('rTeam').value.trim();const names=teamRaw.split(/[,\n،;]+/).map(s=>s.trim()).filter(Boolean);if(names.length<2){toast('أدخل اسمين على الأقل','err');$('rTeam').focus();return;}if(names.length>5){toast('الحد الأقصى 5 طلاب','err');return;}setGenBusy(true);$('rWrap').classList.add('hidden');$('rLogs').innerHTML='<div class="logline text-gray-600">&gt; إرسال البيانات...</div>';$('rBar').style.width='0%';$('rPct').textContent='0%';$('rStatusBadge').className='badge b-run';$('rStatusBadge').textContent='قيد التنفيذ';$('rStopBtn').classList.remove('hidden');try{const r=await fetch('/api/research',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,sub_questions:$('rSub').value.trim(),subject:$('rSubject').value,output_language:lang,team:teamRaw,mode})});const d=await r.json();if(!d.success){setGenBusy(false);toast(d.error||'تعذر بدء المهمة','err');return;}localStorage.setItem('active_task',JSON.stringify({id:d.task_id,ts:Date.now()}));startPollResearch(d.task_id);}catch(e){setGenBusy(false);toast('تعذر الاتصال بالسيرفر','err');}}
+async function stopResearch(){if(!activeId)return;try{await fetch('/api/tasks/'+activeId+'/stop',{method:'POST'});toast('تم إرسال طلب الإيقاف','info',2000);}catch(e){toast('تعذر الإيقاف','err');}}
+function renderPaper(d){const pages=[];const cover=d.cover||{};const team=(cover.team||[]).map(x=>'<div>• '+esc(x)+'</div>').join('');
+pages.push('<div class="a4" style="text-align:center;padding-top:40px"><div style="color:#0f5257;font-weight:800;font-size:15px">'+esc(cover.ministry||'وزارة التربية والتعليم والتعليم الفني')+'</div><div style="color:#475569;font-size:13px;margin-top:4px">'+esc(cover.directorate||'')+'</div><div style="color:#334155;font-size:13.5px;margin-top:6px">'+esc(cover.grade||'الصف الثاني الثانوي - نظام البكالوريا')+'</div><div style="color:#64748b;font-size:12.5px">العام الدراسي: '+esc(cover.academic_year||'2026 / 2027')+'</div><div style="margin:32px auto;max-width:520px;padding:24px;border:2px solid #0f5257;border-radius:14px;background:#f8fafc"><div style="color:#0f5257;font-weight:700;font-size:13.5px;margin-bottom:8px">مادة: '+esc(d.subject||'')+'</div><h1 style="font-size:24px;font-weight:900;line-height:1.5;color:#0f172a">'+esc(d.title||'')+'</h1></div><div style="font-weight:800;color:#0f5257;font-size:14px;margin-bottom:8px">فريق البحث</div><div style="font-size:13.5px;line-height:1.95;color:#1e293b;display:inline-block;text-align:right">'+team+'</div>'+(cover.supervisor?'<div style="margin-top:30px;font-size:12.5px;color:#64748b">'+esc(cover.supervisor)+'</div>':'')+'</div>');
+pages.push('<div class="a4"><h2>فهرس البحث</h2><ol style="padding-right:22px;line-height:2.1;font-size:14px">'+(d.index||[]).map(i=>'<li>'+esc(i)+'</li>').join('')+'</ol></div>');
+pages.push('<div class="a4"><h2>المقدمة المشتركة</h2><p>'+esc(d.introduction||'').replace(/\n/g,'<br>')+'</p></div>');
+(d.individual_research||[]).forEach((s,i)=>{const pts=(s.key_points&&s.key_points.length)?'<div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:8px;padding:10px 12px;margin-top:10px"><b style="color:#0f5257;font-size:13.5px">أهم النقاط:</b><ul style="list-style:disc;padding-right:20px;margin-top:6px;font-size:13.5px;line-height:1.8">'+s.key_points.map(k=>'<li>'+esc(k)+'</li>').join('')+'</ul></div>':'';pages.push('<div class="a4"><div style="font-size:12px;color:#64748b;display:flex;justify-content:space-between;border-bottom:1px dashed #cbd5e1;padding-bottom:6px;margin-bottom:12px"><span>مشروع بكالوريا — '+esc(d.subject||'')+'</span><span>بحث فردي '+(i+1)+' من '+(d.individual_research||[]).length+'</span></div><h2>'+(i+1)+'. '+esc(s.heading||s.question||'')+'</h2><div style="background:#f0fdfa;border-right:4px solid #0f5257;padding:8px 12px;margin:8px 0 12px;font-size:13px;border-radius:6px"><b>الطالب:</b> '+esc(s.student_name||'')+'<br><b>السؤال الفرعي:</b> '+esc(s.question||'')+'</div>'+(s.paragraphs||[]).map(p=>'<p>'+esc(p).replace(/\n/g,'<br>')+'</p>').join('')+pts+'<div style="font-size:11.5px;color:#64748b;margin-top:8px">عدد كلمات البحث الفردي: '+esc(s.word_count||0)+'</div></div>');});
+if(d.practical_application){pages.push('<div class="a4"><h2>التطبيق العملي</h2><p>'+esc(d.practical_application).replace(/\n/g,'<br>')+'</p></div>');}
+    pages.push('<div class="a4"><h2>الخلاصة والنتائج والتوصيات</h2><p>'+esc(d.conclusion||'').replace(/\n/g,'<br>')+'</p></div>');
+pages.push('<div class="a4"><h2>المراجع والمصادر</h2><ol style="padding-right:22px;font-size:13.5px;line-height:2">'+(d.references||[]).map(r=>'<li>'+esc(r)+'</li>').join('')+'</ol><div style="margin-top:18px;padding:12px 14px;background:#fffbeb;border:1px solid #f59e0b;border-radius:10px;font-size:12.5px;line-height:1.8"><b style="color:#b45309">إقرار استخدام أدوات الذكاء الاصطناعي:</b><br>'+esc(d.ai_disclosure||'')+'</div></div>');
+return pages.join('');}
+function renderResearch(d){rData=d;$('rWrap').classList.remove('hidden');const mc=d.ministry_compliance||{ok:false,stats:{}};const st=mc.stats||{};const chips=[];chips.push('<span class="badge '+(st.total_words>=3000&&st.total_words<=5000?'b-done':'b-warn')+'">📝 '+(st.total_words||0)+' كلمة</span>');chips.push('<span class="badge '+(st.estimated_pages>=15&&st.estimated_pages<=16?'b-done':'b-warn')+'">📄 ~'+(st.estimated_pages||0)+' صفحة</span>');chips.push('<span class="badge '+(st.student_count>=2&&st.student_count<=5?'b-done':'b-warn')+'">👥 '+(st.student_count||0)+' طلاب</span>');chips.push('<span class="badge '+(st.references>=3?'b-done':'b-warn')+'">📚 '+(st.references||0)+' مراجع</span>');chips.push('<span class="badge '+(mc.ok?'b-done':'b-warn')+'">'+(mc.ok?'✓ مطابق للوزارة':'⚠ يحتاج مراجعة')+'</span>');if(st.practical_words!==undefined){chips.push('<span class="badge '+(st.practical_words>=150?'b-done':'b-warn')+'">🎯 تطبيق: '+(st.practical_words||0)+' كلمة</span>');}$('complianceBox').innerHTML=chips.join('');$('rMeta').textContent=(d.warnings&&d.warnings.length)?('⚠ '+d.warnings.join(' • ')):'لا توجد تحذيرات';$('printArea').innerHTML=renderPaper(d);$('rWrap').scrollIntoView({behavior:'smooth'});}
+function dlPDF(){if(!rData)return toast('لا يوجد مشروع','err');toast('جاري تجهيز PDF...','info',2000);html2pdf().set({margin:6,filename:'مشروع_بحث_'+((rData.subject||'بكالوريا').replace(/\s+/g,'_'))+'.pdf',html2canvas:{scale:2,useCORS:true},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'}}).from($('printArea')).save();}
+async function dlDocx(){if(!activeId)return toast('لا يوجد مشروع','err');try{const r=await fetch('/api/tasks/'+activeId+'/docx');if(!r.ok){toast('تعذر تحميل Word','err');return;}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='مشروع_بحث_'+((rData&&rData.subject)||'بكالوريا')+'.docx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}catch(e){toast('تعذر التحميل','err');}}
+/* أزرار لوحة التحميل في الـHTML بتنادي الأسماء دي */
+function downloadPDFSmart(){ dlPDF(); }
+function downloadWordSmart(){ dlDocx(); }
 
-document.addEventListener("click", (event) => {
-    if (
-        window.innerWidth <= 850 &&
-        sidebar?.classList.contains("open") &&
-        !sidebar.contains(event.target) &&
-        !menuBtn?.contains(event.target)
-    ) {
-        sidebar.classList.remove("open");
+async function dlPPT(){if(!rData)return toast('لا يوجد مشروع','err');try{const p=new PptxGenJS();p.rtlMode=true;const cover=p.addSlide();cover.background={color:'0F5257'};cover.addText(rData.title||'مشروع بحث',{x:0.5,y:1.7,w:9,h:1.3,fontSize:28,bold:true,color:'FFFFFF',align:'center'});cover.addText('المادة: '+(rData.subject||'')+' — الصف الثاني الثانوي',{x:0.5,y:3.2,w:9,h:0.8,fontSize:17,color:'E2E8F0',align:'center'});let slides=rData.slides||[];if(!slides.length){slides=[{slide_title:'أقسام المشروع',bullets:(rData.individual_research||[]).map(s=>s.heading||s.question||'').filter(Boolean).slice(0,6)}];if(rData.conclusion)slides.push({slide_title:'الخلاصة والنتائج',bullets:[String(rData.conclusion).slice(0,300)]});}slides.forEach(s=>{const sl=p.addSlide();sl.addText(s.slide_title||'',{x:0.5,y:0.35,w:9,h:0.8,fontSize:23,bold:true,color:'0F5257',align:'right'});sl.addText((s.bullets||[]).slice(0,7).map(b=>({text:String(b),options:{bullet:true,fontSize:16,color:'1F2937'}})),{x:0.7,y:1.3,w:8.6,h:4.3,align:'right',valign:'top'});});await p.writeFile({fileName:'عرض_تقديمي_'+((rData.subject||'بحث').replace(/\s+/g,'_'))+'.pptx'});}catch(e){toast('تعذر إنشاء PowerPoint','err');}}
+async function loadHistory(){try{const r=await fetch('/api/tasks');const d=await r.json();hTasks=d.tasks||[];renderHistory();}catch(e){$('hList').innerHTML='<p class="text-red-300 text-sm text-center py-8">تعذر تحميل السجل</p>';}}
+function renderHistory(){const arr=hTasks;if(!arr.length){$('hList').innerHTML='<div class="glass rounded-2xl p-8 text-center text-gray-500 text-sm">لا توجد مهام</div>';return;}$('hList').innerHTML=arr.map(t=>'<div onclick="viewTask(\''+t.id+'\')" class="glass rounded-2xl p-4 cursor-pointer border border-white/5 hover:border-purple-500/40 transition"><div class="flex justify-between items-center mb-1.5"><div class="flex items-center gap-2">'+badge(t.status)+'<span class="font-code text-[10.5px] text-gray-500">'+esc(t.id)+'</span></div><span class="text-[11px] text-gray-500">'+relTime(t.created_at)+'</span></div><div class="text-[13.5px] font-bold text-gray-100 truncate">'+(t.kind==='research'?'📄':'💻')+' '+esc(t.title||'مهمة')+'</div></div>').join('');}
+function closeDetail(){$('hDetail').classList.add('hidden');if(pollIv){clearInterval(pollIv);pollIv=null;}}
+async function viewTask(id){try{const r=await fetch('/api/tasks/'+id);const d=await r.json();const task=d.task,logs=d.logs||[];if(!task)return toast('المهمة غير موجودة','err');$('hDetail').classList.remove('hidden');$('hId').textContent=id;$('hBadge').innerHTML=badge(task.status);$('hLogs').innerHTML=logs.map(l=>'<div class="logline">'+esc(l.message)+'</div>').join('')||'<span class="text-gray-600 text-xs">لا توجد سجلات</span>';const body=$('hBody'),acts=$('hActs');body.innerHTML='';acts.innerHTML='';if(pollIv){clearInterval(pollIv);pollIv=null;}if(task.status==='completed'&&task.checkpoint_data){let result=null;try{result=JSON.parse(task.checkpoint_data).result;}catch(e){}if(result&&result.individual_research){rData=result;activeId=id;body.innerHTML='<div class="bg-white/5 rounded-2xl p-3"><div id="hPaper">'+renderPaper(result)+'</div></div>';acts.innerHTML='<button onclick="dlPDFFrom(\'hPaper\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-red-300">PDF</button><button onclick="dlDocxFromTask(\''+id+'\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-blue-300">Word (docx)</button><button onclick="dlPPT()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-orange-300">PowerPoint</button>';}else if(result){body.innerHTML='<div class="bg-black/55 p-4 rounded-2xl border border-green-500/30"><div class="text-green-400 font-bold mb-2">'+esc(result.language||'')+' ('+esc(result.confidence||0)+'%)</div><pre dir="ltr" class="text-left bg-black p-3 rounded text-cyan-300 overflow-auto">'+esc(result.proposed_solution||'')+'</pre><p class="text-sm text-gray-300 mt-2">'+esc(result.explanation||'')+'</p></div>';}}else if(isActive(task.status)){body.innerHTML='<p class="text-blue-300 text-sm text-center py-4">⏳ جاري التنفيذ...</p>';pollIv=setInterval(async()=>{const pr=await fetch('/api/tasks/'+id);const pd=await pr.json();$('hLogs').innerHTML=(pd.logs||[]).map(l=>'<div class="logline">'+esc(l.message)+'</div>').join('');if(!isActive(pd.task.status)){clearInterval(pollIv);pollIv=null;viewTask(id);}},1500);}else{body.innerHTML='<p class="text-red-300 text-sm text-center py-4">'+esc(task.error||'لم تكتمل')+'</p>';}$('hDetail').scrollIntoView({behavior:'smooth'});}catch(e){toast('تعذر عرض المهمة','err');}}
+function dlPDFFrom(elId){html2pdf().set({margin:6,filename:'مشروع_بحث.pdf',html2canvas:{scale:2},jsPDF:{unit:'mm',format:'a4',orientation:'portrait'}}).from($(elId)).save();}
+async function dlDocxFromTask(tid){try{const r=await fetch('/api/tasks/'+tid+'/docx');if(!r.ok){toast('تعذر تحميل Word','err');return;}const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='مشروع_بحث_'+tid+'.docx';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000);}catch(e){toast('تعذر التحميل','err');}}
+async function loadStats(){try{const r=await fetch('/api/stats');const d=await r.json();const cards=[['إجمالي المهام',d.total,'📋'],['مكتملة',d.completed,'✅'],['فاشلة',d.failed,'❌'],['جارية',d.running,'⏳'],['نسبة النجاح',d.success_rate+'%','📈'],['إجمالي الكلمات',d.total_words,'📝'],['المادة الأكثر',d.most_used_subject||'—','📚'],['متوسط المدة',d.avg_duration_seconds+' ث','⏱️']];$('statsGrid').innerHTML=cards.map(c=>'<div class="stat-card rounded-2xl p-4"><div class="text-2xl mb-1">'+c[2]+'</div><div class="text-[11px] text-gray-400 font-code">'+c[0]+'</div><div class="text-xl font-extrabold mt-0.5">'+esc(String(c[1]))+'</div></div>').join('');}catch(e){$('statsGrid').innerHTML='<p class="text-red-300 text-sm">تعذر التحميل</p>';}}
+async function loadSettings(){try{const r=await fetch('/api/settings');const d=await r.json();$('sTeam').value=d.default_team||'';$('sSubject').value=d.default_subject||'اللغة العربية';}catch(e){}}
+async function saveSettings(){try{const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({default_team:$('sTeam').value,default_subject:$('sSubject').value})});const d=await r.json();if(d.success)toast('تم حفظ الإعدادات ✓','ok',2000);}catch(e){toast('تعذر الحفظ','err');}}
+async function pingHealth(){try{const r=await fetch('/health');const ok=r.ok;$('connDot').className='w-2 h-2 rounded-full '+(ok?'bg-green-400':'bg-red-400');$('connText').textContent=ok?'متصل':'غير متصل';$('connText').className='text-[11px] font-bold font-code '+(ok?'text-green-300':'text-red-300');}catch(e){$('connDot').className='w-2 h-2 rounded-full bg-red-400';$('connText').textContent='غير متصل';$('connText').className='text-[11px] font-bold font-code text-red-300';}}
+async function autoResume(){try{const raw=localStorage.getItem('active_task');if(!raw)return;const obj=JSON.parse(raw);if(!obj.id||Date.now()-Number(obj.ts||0)>30*60*1000){localStorage.removeItem('active_task');return;}const r=await fetch('/api/tasks/'+obj.id);if(!r.ok){localStorage.removeItem('active_task');return;}const d=await r.json();if(isActive(d.task.status)){setTab('research');setGenBusy(true);startPollResearch(obj.id);toast('استئناف متابعة مهمة جارية','info');}else{localStorage.removeItem('active_task');if(d.task.status==='completed')toast('لديك مهمة مكتملة — افتح السجل','info',5000);}}catch(e){localStorage.removeItem('active_task');}}
+setTab('research');setMode('express');updateTeamCount();loadTopics();pingHealth();setInterval(pingHealth,15000);autoResume();
+
+(function(){
+  if (window.__bhFinalTopics) return;
+  window.__bhFinalTopics = true;
+
+  function renderPanel(){
+    var sel = document.getElementById('rSubject');
+    if (!sel) return;
+    var subject = sel.value || 'اللغة العربية';
+    var data = window.__BH_TOPICS__ || {};
+    var topics = data[subject] || [];
+
+    var panel = document.getElementById('bhTopicsFinal');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'bhTopicsFinal';
+      panel.style.cssText = 'display:block;width:100%;margin-top:10px;margin-bottom:10px;background:rgba(0,0,0,.55);border:1px solid rgba(233,196,106,.4);border-radius:14px;padding:12px;box-shadow:0 10px 30px -12px rgba(233,196,106,.3);';
+      panel.innerHTML = '<div id="bhTopicsFinalTitle" style="font-size:12px;font-weight:800;color:#e9c46a;margin-bottom:8px;"></div>' +
+                        '<div id="bhTopicsFinalList" style="display:flex;flex-direction:column;gap:6px;max-height:280px;overflow-y:auto;"></div>';
+      var container = sel.closest('div') || sel.parentElement;
+      var parent = container.parentElement;
+      if (parent) parent.insertBefore(panel, container.nextSibling);
+      else container.appendChild(panel);
     }
-});
 
-const startButton = document.getElementById("startTask");
-const output = document.getElementById("output");
-const activeCount = document.getElementById("activeCount");
+    var title = document.getElementById('bhTopicsFinalTitle');
+    if (title) title.textContent = '📌 الموضوعات الاسترشادية — ' + subject;
 
-startButton?.addEventListener("click", async () => {
-    startButton.disabled = true;
-    output.textContent = "جاري بدء المهمة...";
+    var list = document.getElementById('bhTopicsFinalList');
+    if (!list) return;
 
-    try {
-        const response = await fetch("/api/tasks", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({})
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-            throw new Error(data.error || "حدث خطأ");
-        }
-
-        output.textContent = "تم إنشاء المهمة: " + data.task_id;
-        monitorTask(data.task_id);
-
-    } catch (error) {
-        output.textContent = "خطأ: " + error.message;
-        startButton.disabled = false;
+    if (!topics.length) {
+      list.innerHTML = '<div style="color:#64748b;font-size:12px;text-align:center;padding:8px;">لا توجد مواضيع لهذه المادة</div>';
+      return;
     }
-});
 
-async function monitorTask(taskId) {
-    try {
-        const response = await fetch(`/api/tasks/${taskId}`);
-        const data = await response.json();
+    list.innerHTML = topics.map(function(t){
+      var safe = String(t).replace(/"/g, '&quot;');
+      return '<button type="button" data-topic="' + safe + '" style="text-align:right;width:100%;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#e7e3f0;font-size:12.5px;font-weight:600;cursor:pointer;">' + t + '</button>';
+    }).join('');
 
-        if (!response.ok) {
-            throw new Error(data.error || "تعذر متابعة المهمة");
+    list.querySelectorAll('button[data-topic]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var inp = document.getElementById('rTitle');
+        if (inp) {
+          inp.value = btn.getAttribute('data-topic');
+          inp.dispatchEvent(new Event('input', {bubbles:true}));
+          inp.focus();
         }
+        if (typeof toast === 'function') toast('تم اختيار العنوان ✓','ok',1500);
+      });
+    });
+  }
 
-        const task = data.task;
-
-        output.textContent =
-            `رقم المهمة: ${taskId}\n` +
-            `الحالة: ${task.status}\n` +
-            `التقدم: ${task.progress ?? 0}%`;
-
-        if (["completed", "failed", "stopped"].includes(task.status)) {
-            startButton.disabled = false;
-            return;
-        }
-
-        setTimeout(() => monitorTask(taskId), 2000);
-
-    } catch (error) {
-        output.textContent += "\nتعذر تحديث الحالة: " + error.message;
-        startButton.disabled = false;
+  function init(){
+    var sel = document.getElementById('rSubject');
+    if (!sel) { setTimeout(init, 200); return; }
+    if (!sel.dataset.bhFinalBound) {
+      sel.dataset.bhFinalBound = '1';
+      sel.addEventListener('change', renderPanel);
     }
-}
+    renderPanel();
+  }
+
+  if (document.readyState === 'complete' || document.readyState === 'interactive') init();
+  else document.addEventListener('DOMContentLoaded', init);
+})();

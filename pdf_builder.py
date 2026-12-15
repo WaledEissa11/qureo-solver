@@ -20,27 +20,58 @@ def _sanitize(text):
     return _ALLOWED_RE.sub("", str(text or ""))
 
 
+FONT_PATTERNS = (
+    "Cairo-Regular.ttf",
+    "DroidNaskh-Regular.ttf",
+    "NotoNaskhArabic-Regular.ttf",
+    "NotoSansArabic-Regular.ttf",
+    "*Arabic*.ttf",
+    "*Naskh*.ttf",
+)
+
+FONT_DIRS = (
+    Path("/system/fonts"),                      # أندرويد / Termux
+    Path("/usr/share/fonts"),                   # لينكس
+    Path("/usr/local/share/fonts"),
+    Path.home() / ".fonts",
+    Path.home() / ".local" / "share" / "fonts",
+)
+
+
 def _font_candidates():
     cands = [BASE / "fonts" / "Cairo-Regular.ttf"]
-    sys_dir = Path("/system/fonts")
-    if sys_dir.exists():
-        for pat in (
-            "DroidNaskh-Regular.ttf",
-            "NotoNaskhArabic-Regular.ttf",
-            "NotoSansArabic-Regular.ttf",
-            "*Arabic*.ttf",
-            "*Naskh*.ttf",
-        ):
-            cands.extend(sorted(sys_dir.glob(pat)))
+    for d in FONT_DIRS:
+        try:
+            if not d.exists():
+                continue
+            for pat in FONT_PATTERNS:
+                cands.extend(sorted(d.glob(pat)))
+                cands.extend(sorted(d.rglob(pat)))
+        except Exception:
+            continue
     return cands
 
 
+LATIN_PATTERNS = (
+    "Roboto-Regular.ttf",
+    "NotoSans-Regular.ttf",
+    "DroidSans.ttf",
+    "DejaVuSans.ttf",
+    "LiberationSans-Regular.ttf",
+)
+
+
 def _latin_candidates():
-    sys_dir = Path("/system/fonts")
     cands = []
-    if sys_dir.exists():
-        for pat in ("Roboto-Regular.ttf", "NotoSans-Regular.ttf", "DroidSans.ttf", "DejaVuSans.ttf"):
-            cands.extend(sorted(sys_dir.glob(pat)))
+    for d in FONT_DIRS:
+        try:
+            if not d.exists():
+                continue
+            for pat in LATIN_PATTERNS:
+                cands.extend(sorted(d.glob(pat)))
+                cands.extend(sorted(d.rglob(pat)))
+        except Exception:
+            continue
     return cands
 
 
@@ -60,7 +91,10 @@ def _pick_font():
                 return f
         except Exception:
             pass
-    raise RuntimeError("No Arabic font found")
+    raise RuntimeError(
+        "No Arabic font found. Put Cairo-Regular.ttf in the fonts/ folder of the project, "
+        "or install an Arabic font (NotoNaskhArabic / DroidNaskh)."
+    )
 
 
 def _pick_latin_font():

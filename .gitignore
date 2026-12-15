@@ -1,2 +1,22 @@
+# secrets
 .env
-.env
+.env.*
+!.env.example
+
+# python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# runtime data
+data/
+logs/
+*.log
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# os
+.DS_Store

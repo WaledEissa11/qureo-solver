@@ -35,8 +35,12 @@ class ResearchEngine:
     def generate_project(self, data, progress_cb=None):
         def emit(step, total, msg):
             if progress_cb:
-                try: progress_cb(step, total, msg)
-                except Exception: pass
+                try:
+                    progress_cb(step, total, msg)
+                except RuntimeError:
+                    raise  # stop request from the UI
+                except Exception:
+                    pass
 
         title = (data.get("title") or "").strip()
         if not title:

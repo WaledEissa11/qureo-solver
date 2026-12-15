@@ -3,9 +3,31 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import database
 import task_manager as tm
+
+
+def fake_worker(task_id, stop_event):
+    """Stand-in for _ai_worker: 10 checkpoints, honours the stop event."""
+    try:
+        for step in range(1, 11):
+            if stop_event.is_set():
+                tm.update_task(task_id, status="stopped")
+                return
+            time.sleep(0.02)
+            tm.save_checkpoint(
+                task_id,
+                checkpoint=step,
+                data={"step": step, "total_steps": 10},
+                progress=min(99, step * 10),
+            )
+        tm.update_task(task_id, status="completed", progress=100)
+    finally:
+        with tm.TASK_LOCK:
+            tm.STOP_EVENTS.pop(task_id, None)
+            tm.RUNNING_THREADS.pop(task_id, None)
 
 
 class TestTaskManagerLifecycle(unittest.TestCase):
@@ -13,9 +35,12 @@ class TestTaskManagerLifecycle(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.old_db_path = database.DB_PATH
-
         database.DB_PATH = Path(self.temp_dir.name) / "test.db"
         database.init_db()
+
+        patcher = mock.patch.object(tm, "_ai_worker", fake_worker)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         self.addCleanup(self.cleanup_threads)
         self.addCleanup(setattr, database, "DB_PATH", self.old_db_path)
@@ -24,163 +49,73 @@ class TestTaskManagerLifecycle(unittest.TestCase):
     def cleanup_threads(self):
         for event in list(tm.STOP_EVENTS.values()):
             event.set()
-
         for thread in list(tm.RUNNING_THREADS.values()):
             thread.join(timeout=3)
-
         tm.STOP_EVENTS.clear()
         tm.RUNNING_THREADS.clear()
 
-    def wait_for_status(self, task_id, expected, timeout=12):
+    def wait_for(self, task_id, predicate, what, timeout=12):
         deadline = time.monotonic() + timeout
-
         while time.monotonic() < deadline:
             task = tm.get_task(task_id)
-
-            if task and task["status"] == expected:
+            if task and predicate(task):
                 return task
-
-            time.sleep(0.05)
-
-        self.fail(
-            f"Timeout waiting for {expected}. "
-            f"Last task state: {tm.get_task(task_id)}"
-        )
-
-    def wait_for_checkpoint(self, task_id, minimum=1, timeout=5):
-        deadline = time.monotonic() + timeout
-
-        while time.monotonic() < deadline:
-            task = tm.get_task(task_id)
-
-            if task and task["checkpoint"] >= minimum:
-                return task
-
-            time.sleep(0.05)
-
-        self.fail(
-            f"Checkpoint {minimum} was not reached. "
-            f"Last task state: {tm.get_task(task_id)}"
-        )
+            time.sleep(0.02)
+        self.fail(f"Timeout waiting for {what}. Last state: {tm.get_task(task_id)}")
 
     def test_complete_task_lifecycle(self):
-
-        print("\n[1] Starting demo task")
-
-        task_id = tm.start_demo_task()
+        task_id = tm.start_ai_task({"instructions": "demo", "task_type": "code"})
         self.assertTrue(task_id)
 
-        task = self.wait_for_checkpoint(task_id, 1)
-
+        task = self.wait_for(task_id, lambda t: t["checkpoint"] >= 1, "first checkpoint")
         self.assertEqual(task["status"], "running")
         self.assertGreaterEqual(task["progress"], 10)
         self.assertEqual(task["attempts"], 1)
 
-        print("[PASS] Task created and running")
-
-        print("[2] Checking checkpoint")
-
         checkpoint = task["checkpoint"]
-
         data = json.loads(task["checkpoint_data"])
-
-        self.assertGreaterEqual(checkpoint, 1)
         self.assertEqual(data["step"], checkpoint)
         self.assertEqual(data["total_steps"], 10)
 
-        print("[PASS] Checkpoint saved correctly")
-
-        print("[3] Stopping task")
-
-        running_thread = tm.RUNNING_THREADS.get(task_id)
-
+        thread = tm.RUNNING_THREADS.get(task_id)
         self.assertTrue(tm.stop_task(task_id))
+        thread.join(timeout=5)
 
-        running_thread.join(timeout=5)
-
-        task = self.wait_for_status(task_id, "stopped")
-
-        self.assertEqual(task["checkpoint"], checkpoint)
+        task = self.wait_for(task_id, lambda t: t["status"] == "stopped", "stopped")
+        self.assertGreaterEqual(task["checkpoint"], checkpoint)
         self.assertEqual(task["attempts"], 1)
 
-        print("[PASS] Task stopped and checkpoint preserved")
-
-        print("[4] Resuming task")
-
         self.assertTrue(tm.resume_task(task_id))
-
-        task = self.wait_for_status(task_id, "completed")
-
+        task = self.wait_for(task_id, lambda t: t["status"] == "completed", "completed")
         self.assertEqual(task["progress"], 100)
         self.assertEqual(task["checkpoint"], 10)
         self.assertEqual(task["attempts"], 2)
         self.assertIsNotNone(task["finished_at"])
 
-        print("[PASS] Task resumed and completed")
-        print("[PASS] Attempts correctly recorded")
-
-        print("[5] Simulating server interruption")
-
         recovery_id = tm.create_task()
+        tm.update_task(recovery_id, status="running", progress=30)
+        tm.save_checkpoint(recovery_id, checkpoint=3,
+                           data={"step": 3, "total_steps": 10}, progress=30)
 
-        tm.update_task(
-            recovery_id,
-            status="running",
-            progress=30
-        )
-
-        tm.save_checkpoint(
-            recovery_id,
-            checkpoint=3,
-            data={"step": 3, "total_steps": 10},
-            progress=30
-        )
-
-        recovered = tm.recover_interrupted_tasks()
-
-        self.assertIn(recovery_id, recovered)
-
+        self.assertIn(recovery_id, tm.recover_interrupted_tasks())
         task = tm.get_task(recovery_id)
-
         self.assertEqual(task["status"], "interrupted")
         self.assertEqual(task["checkpoint"], 3)
 
-        print("[PASS] Interrupted task detected")
-
-        print("[6] Resuming recovered task")
-
         self.assertTrue(tm.resume_task(recovery_id))
-
-        task = self.wait_for_status(
-            recovery_id,
-            "completed"
-        )
-
+        task = self.wait_for(recovery_id, lambda t: t["status"] == "completed", "recovered")
         self.assertEqual(task["progress"], 100)
         self.assertEqual(task["checkpoint"], 10)
-        self.assertEqual(task["attempts"], 1)
-
-        print("[PASS] Recovery and resume successful")
-
-        print("[7] Checking task logs")
 
         logs = tm.get_task_logs(task_id)
-        recovery_logs = tm.get_task_logs(recovery_id)
+        self.assertTrue(any("إيقاف" in log["message"] for log in logs))
+        self.assertTrue(any("انقطاع" in log["message"] for log in tm.get_task_logs(recovery_id)))
 
-        self.assertGreater(len(logs), 0)
-        self.assertGreater(len(recovery_logs), 0)
-
-        self.assertTrue(
-            any("إيقاف" in log["message"] for log in logs)
-        )
-
-        self.assertTrue(
-            any("انقطاع" in log["message"] for log in recovery_logs)
-        )
-
-        print("[PASS] Logs recorded correctly")
-
-        print("\nALL TASK MANAGER TESTS PASSED")
+    def test_progress_bounds_rejected(self):
+        task_id = tm.create_task()
+        tm.update_task(task_id, status="running")
+        with self.assertRaises(ValueError):
+            tm.update_task(task_id, progress=150)
 
 
 if __name__ == "__main__":

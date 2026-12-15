@@ -155,8 +155,12 @@ def _ai_worker(task_id, stop_event):
         add_log(task_id, "اكتملت المهمة بنجاح.")
     except Exception as exc:
         try:
-            update_task(task_id, status="failed", error=str(exc))
-            add_log(task_id, f"فشل التنفيذ: {exc}")
+            if stop_event.is_set():
+                update_task(task_id, status="stopped")
+                add_log(task_id, "تم إيقاف المهمة بناءً على طلب المستخدم.")
+            else:
+                update_task(task_id, status="failed", error=str(exc))
+                add_log(task_id, f"فشل التنفيذ: {exc}")
         except Exception:
             pass
     finally:
