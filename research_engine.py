@@ -191,7 +191,7 @@ class ResearchEngine:
         master = state.get("master")
         if not master:
             master = self._call(
-                master_prompt, 8192,
+                master_prompt, 3400,
                 ["cover", "introduction", "conclusion", "practical_application",
                  "references", "ai_disclosure", "slides"]
             )
@@ -424,7 +424,7 @@ class ResearchEngine:
 {json.dumps(sentences, ensure_ascii=False, indent=1)}
 
 أرجع JSON فقط: {{"rewrites": [{{"old": "الجملة الأصلية بالحرف", "new": "الصياغة الجديدة"}}]}}"""
-        res = self._call(prompt, 4096, ["rewrites"])
+        res = self._call(prompt, 1200, ["rewrites"])
         mapping = {}
         for item in res.get("rewrites") or []:
             if isinstance(item, dict) and item.get("old") and item.get("new"):
@@ -436,7 +436,7 @@ class ResearchEngine:
 المراجع الحالية مش متحققة. اقترح 5 مراجع أكاديمية حقيقية موجودة فعلًا (كتب أو مقالات محكمة) بصيغة APA 7،
 وكل مرجع لازم ينتهي برابط يعمل أو DOI حقيقي. ممنوع اختراع مرجع أو رابط.
 أرجع JSON فقط: {{"references": ["مرجع 1", "مرجع 2", "مرجع 3", "مرجع 4", "مرجع 5"]}}"""
-        res = self._call(prompt, 2048, ["references"])
+        res = self._call(prompt, 500, ["references"])
         return [str(r).strip() for r in (res.get("references") or []) if str(r).strip()]
 
     def _count_sec_words(self, sec):
@@ -468,12 +468,12 @@ class ResearchEngine:
 
 أرجع JSON فقط:
 {{"student_name":"{student}","question":"{question}","heading":"عنوان البحث الفردي","role":"دور الطالب في الفريق (مثال: جمع المصادر وتحليل الاستبيان)","executed_part":"الجزء اللي الطالب نفذه بنفسه بالتفصيل","paragraphs":["فقرة 1...","فقرة 2...","فقرة 3...","فقرة 4..."],"key_points":["نقطة 1","نقطة 2","نقطة 3","نقطة 4"]}}"""
-        sec = self._call(prompt, 8192, ["student_name", "paragraphs", "key_points"])
+        sec = self._call(prompt, 1800, ["student_name", "paragraphs", "key_points"])
         sw = self._count_sec_words(sec)
         sec["word_count"] = sw
         if sw < MIN_STUDENT_WORDS:
             prompt2 = prompt + f"\nالمحاولة السابقة أعطت {sw} كلمة فقط. وسّع الفقرات لـ 650+ كلمة إجمالاً."
-            sec = self._call(prompt2, 8192, ["student_name", "paragraphs", "key_points"])
+            sec = self._call(prompt2, 1800, ["student_name", "paragraphs", "key_points"])
             sw = self._count_sec_words(sec)
             sec["word_count"] = sw
         return sec
@@ -490,7 +490,7 @@ class ResearchEngine:
 المطلوب: إعادة كتابة البحث الفردي وتوسيعه ليصبح 650-750 كلمة فعلياً (4 فقرات، كل فقرة 170-200 كلمة) مع 4-5 نقاط أساسية.
 أرجع JSON فقط:
 {{"student_name":"{student}","question":"{question}","heading":"{sec.get('heading', 'عنوان البحث الفردي')}","paragraphs":["فقرة 1...","فقرة 2...","فقرة 3...","فقرة 4..."],"key_points":["نقطة 1","نقطة 2","نقطة 3","نقطة 4"]}}"""
-        new_sec = self._call(prompt, 8192, ["student_name", "paragraphs", "key_points"])
+        new_sec = self._call(prompt, 1800, ["student_name", "paragraphs", "key_points"])
         for keep in ("role", "executed_part"):
             if not str(new_sec.get(keep) or "").strip() and str(sec.get(keep) or "").strip():
                 new_sec[keep] = sec.get(keep)
@@ -505,7 +505,7 @@ class ResearchEngine:
 المطلوب: إعادة صياغته وتوسيعه ليصبح {target_words}-450 كلمة بأسلوب أكاديمي عربي طبيعي (جمل متفاوتة الطول، حجة متصلة)، دون تغيير المعنى.
 ممنوع العبارات الجاهزة: «في ختام هذا البحث»، «من الجدير بالذكر»، «لا شك أن»، «تجدر الإشارة إلى أن».
 أرجع JSON فقط: {{"text": "النص الموسع الكامل..."}}"""
-        res = self._call(prompt, 4096, ["text"])
+        res = self._call(prompt, 1200, ["text"])
         return (res.get("text") or "").strip()
 
     def _expand_practical(self, title, subject, current_practical):
@@ -515,5 +515,5 @@ class ResearchEngine:
 
 المطلوب: توسيعه ليصبح 220-280 كلمة نثر متصل بدون تعداد نقطي، يوضح منهج التطبيق (استبيان / مقابلة / تجربة / تحليل حالة) والعينة والأداة وخطوات التنفيذ والنتائج المتوقعة.
 أرجع JSON فقط: {{"text": "النص الموسع..."}}"""
-        res = self._call(prompt, 4096, ["text"])
+        res = self._call(prompt, 800, ["text"])
         return (res.get("text") or "").strip()
