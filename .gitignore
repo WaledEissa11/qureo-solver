@@ -30,3 +30,5 @@ archive_*/
 backups_*/
 server.log
 exports/
+__pycache__/
+*.pyc
