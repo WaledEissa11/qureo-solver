@@ -196,6 +196,10 @@ def build_pdf_bytes(data):
         pdf.add_page()
         para(f"البحث الفردي {i} — {sec.get('student_name', '')}", 16, 10, "R", (15, 82, 87))
         para("السؤال الفرعي: " + str(sec.get("question", "")), 11, 6.5, "R", (71, 85, 105))
+        if sec.get("role"):
+            para("الدور: " + str(sec.get("role", "")), 11, 6.5, "R", (71, 85, 105))
+        if sec.get("executed_part"):
+            para("الجزء المنفذ: " + str(sec.get("executed_part", "")), 11, 6.5, "R", (71, 85, 105))
         if sec.get("heading"):
             para(sec["heading"], 13.5, 8, "R", (15, 82, 87))
         for p in sec.get("paragraphs") or []:
@@ -220,8 +224,13 @@ def build_pdf_bytes(data):
 
     pdf.add_page()
     para("المراجع والمصادر", 18, 10, "R", (15, 82, 87), after=4)
+    _flags = data.get("reference_flags") or []
+    if _flags:
+        _v = sum(1 for f in _flags if f == "verified")
+        para(f"المراجع المتحقق منها: {_v} • محتاجة مراجعة: {len(_flags) - _v}", 10.5, 6, "R", (100, 116, 139), after=2)
     for i, ref in enumerate(data.get("references") or [], 1):
-        para(f"{i}. {ref}", 12, 7)
+        _mark = "  (محتاج مراجعة)" if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
+        para(f"{i}. {ref}{_mark}", 12, 7)
     if data.get("ai_disclosure"):
         pdf.ln(8)
         para("إقرار استخدام أدوات الذكاء الاصطناعي:", 12.5, 7, "R", (180, 83, 9))

@@ -96,12 +96,21 @@ def get_task(task_id):
         return dict(row) if row else None
 
 
-def get_task_logs(task_id):
+def get_task_logs(task_id, limit=None):
+    """Task log lines, oldest first. With limit, only the newest `limit` lines
+    are read (the UI only shows the tail, so polling a long task stays small)."""
     with get_db() as db:
-        rows = db.execute(
-            "SELECT message, created_at FROM task_logs WHERE task_id = ? ORDER BY id ASC",
-            (task_id,),
-        ).fetchall()
+        if limit:
+            rows = db.execute(
+                "SELECT message, created_at FROM task_logs WHERE task_id = ? ORDER BY id DESC LIMIT ?",
+                (task_id, int(limit)),
+            ).fetchall()
+            rows = list(reversed(rows))
+        else:
+            rows = db.execute(
+                "SELECT message, created_at FROM task_logs WHERE task_id = ? ORDER BY id ASC",
+                (task_id,),
+            ).fetchall()
         return [dict(r) for r in rows]
 
 
@@ -159,14 +168,27 @@ def _ai_worker(task_id, stop_event):
                 update_task(task_id, status="stopped")
                 add_log(task_id, "تم إيقاف المهمة بناءً على طلب المستخدم.")
             else:
-                update_task(task_id, status="failed", error=str(exc))
-                add_log(task_id, f"فشل التنفيذ: {exc}")
+                detail = str(exc)
+                headline = detail.split("||")[0].strip()
+                update_task(task_id, status="failed", error=headline or detail)
+                add_log(task_id, f"فشل التنفيذ: {detail}")
         except Exception:
             pass
     finally:
         with TASK_LOCK:
             STOP_EVENTS.pop(task_id, None)
             RUNNING_THREADS.pop(task_id, None)
+        # a task must never be left in a non-terminal state: if the worker died
+        # before it could record an outcome, close it here instead of leaving the
+        # UI polling a task that will never move again.
+        try:
+            task = get_task(task_id)
+            if task and task["status"] in {"running", "stopping", "created"}:
+                update_task(task_id, status="failed",
+                            error="توقف غير متوقع في التنفيذ — جرّب توليد المشروع تاني")
+                add_log(task_id, "توقف غير متوقع في التنفيذ. المهمة اتقفلت كفاشلة بدل ما تفضل معلقة.")
+        except Exception:
+            pass
 
 
 def _launch_task(task_id):

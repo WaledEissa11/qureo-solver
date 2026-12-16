@@ -76,6 +76,10 @@ def build_docx_bytes(data):
             f"البحث الفردي {i} — {sec.get('student_name', '')}",
             size=26, bold=True, color="0F5257"))
         paras.append(_para(f"السؤال الفرعي: {sec.get('question', '')}", size=22, color="475569"))
+        if sec.get("role"):
+            paras.append(_para(f"الدور: {sec.get('role', '')}", size=22, color="475569"))
+        if sec.get("executed_part"):
+            paras.append(_para(f"الجزء المنفذ: {sec.get('executed_part', '')}", size=22, color="475569"))
         paras.append(_para(sec.get("heading", ""), size=28, bold=True))
         for p in sec.get("paragraphs") or []:
             paras.append(_para(p, size=24))
@@ -97,8 +101,14 @@ def build_docx_bytes(data):
     paras.append(_page_break())
 
     paras.append(_para("المراجع والمصادر", size=32, bold=True, color="0F5257"))
+    _flags = data.get("reference_flags") or []
+    if _flags:
+        _v = sum(1 for f in _flags if f == "verified")
+        paras.append(_para(f"المراجع المتحقق منها: {_v} • محتاجة مراجعة: {len(_flags) - _v}",
+                           size=20, color="64748B"))
     for i, ref in enumerate(data.get("references") or [], 1):
-        paras.append(_para(f"{i}. {ref}", size=22))
+        _mark = "  (محتاج مراجعة)" if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
+        paras.append(_para(f"{i}. {ref}{_mark}", size=22))
     paras.append(_para("", size=20))
     paras.append(_para("إقرار استخدام أدوات الذكاء الاصطناعي:", size=24, bold=True, color="B45309"))
     paras.append(_para(data.get("ai_disclosure", ""), size=22))

@@ -1,0 +1,311 @@
+{
+ "files": {
+  "test_api.py": "66bb6c5d53a148bbc2f90c69930a6a30198065b731a409d3d8c9f39a5e96f1b9",
+  "test_phase3.py": "c40505ea8bb9b90b2862efe2197f874fec4f21df99f7b4f82288ae13f64b8dd9",
+  "test_style_and_sources.py": "f2e1284c0ed5f48268904d280f264e6fd94297c8b26cc070fe8f229e6b7431d5",
+  "test_task_manager.py": "b50dde33b2b024005a46a39f98345c68070d9ef8d7960aa423d99c1d755f9c00"
+ },
+ "tests": {
+  "test_api.py::TestQureSolverAPI::test_create_task_requires_json": [
+   "self.assertEqual(response.status_code, 415)",
+   "self.assertIn('error', response.get_json())"
+  ],
+  "test_api.py::TestQureSolverAPI::test_create_task_success": [
+   "self.assertEqual(data['task_id'], 'task-123')",
+   "self.assertEqual(response.status_code, 201)",
+   "self.assertTrue(data['success'])"
+  ],
+  "test_api.py::TestQureSolverAPI::test_get_missing_task": [
+   "self.assertEqual(response.get_json()['error'], 'Task not found')",
+   "self.assertEqual(response.status_code, 404)"
+  ],
+  "test_api.py::TestQureSolverAPI::test_get_task_success": [
+   "self.assertEqual(data['task']['id'], 'task-123')",
+   "self.assertEqual(data['task']['status'], 'running')",
+   "self.assertEqual(len(data['logs']), 1)",
+   "self.assertEqual(response.status_code, 200)"
+  ],
+  "test_api.py::TestQureSolverAPI::test_health_endpoint": [
+   "self.assertEqual(data['service'], 'BahthLab by:waled')",
+   "self.assertEqual(data['status'], 'ok')",
+   "self.assertEqual(response.status_code, 200)"
+  ],
+  "test_api.py::TestQureSolverAPI::test_reject_invalid_host": [
+   "self.assertEqual(response.get_json()['error'], 'Host not allowed')",
+   "self.assertEqual(response.status_code, 403)"
+  ],
+  "test_api.py::TestQureSolverAPI::test_reject_invalid_origin": [
+   "self.assertEqual(response.get_json()['error'], 'Origin not allowed')",
+   "self.assertEqual(response.status_code, 403)"
+  ],
+  "test_api.py::TestQureSolverAPI::test_stop_missing_task": [
+   "self.assertEqual(response.status_code, 404)"
+  ],
+  "test_api.py::TestQureSolverAPI::test_stop_non_running_task": [
+   "self.assertEqual(response.status_code, 409)",
+   "self.assertFalse(response.get_json()['success'])"
+  ],
+  "test_api.py::TestQureSolverAPI::test_stop_task_success": [
+   "self.assertEqual(response.status_code, 200)",
+   "self.assertTrue(response.get_json()['success'])"
+  ],
+  "test_api.py::TestQureSolverAPI::test_unknown_route": [
+   "self.assertEqual(response.get_json()['error'], 'Not found')",
+   "self.assertEqual(response.status_code, 404)"
+  ],
+  "test_phase3.py::TestBuilders::test_docx_builder_returns_zip": [
+   "self.assertGreater(len(out), 500)",
+   "self.assertTrue(out.startswith(b'PK'))"
+  ],
+  "test_phase3.py::TestBuilders::test_pdf_builder_returns_pdf": [
+   "self.assertGreater(len(out), 800)",
+   "self.assertTrue(out.startswith(b'%PDF'))"
+  ],
+  "test_phase3.py::TestHTTPErrors::test_method_not_allowed_is_json": [
+   "self.assertEqual(r.get_json()['error'], 'Method not allowed')",
+   "self.assertEqual(r.status_code, 405)"
+  ],
+  "test_phase3.py::TestJSONExport::test_completed_task_returns_json_file": [
+   "self.assertEqual(body['result']['title'], 'عنوان')",
+   "self.assertEqual(body['task_id'], 't1')",
+   "self.assertEqual(r.mimetype, 'application/json')",
+   "self.assertEqual(r.status_code, 200)",
+   "self.assertIn('attachment', r.headers['Content-Disposition'])"
+  ],
+  "test_phase3.py::TestJSONExport::test_missing_task_is_404": [
+   "self.assertEqual(r.status_code, 404)"
+  ],
+  "test_phase3.py::TestJSONExport::test_running_task_has_no_export": [
+   "self.assertEqual(r.status_code, 400)"
+  ],
+  "test_phase3.py::TestLogTail::test_limit_returns_newest_lines_in_order": [
+   "self.assertEqual([row['message'] for row in tail], ['سطر 7', 'سطر 8', 'سطر 9'])",
+   "self.assertEqual(len(tm.get_task_logs(task_id)), 10)"
+  ],
+  "test_phase3.py::TestResearchPayloadValidation::test_arabic_comma_and_newlines_split_the_team": [
+   "self.assertEqual(r.status_code, 201)",
+   "self.assertEqual(start.call_args[0][0]['team'], 'وليد, محمد, سارة')"
+  ],
+  "test_phase3.py::TestResearchPayloadValidation::test_duplicate_names_rejected": [
+   "self.assertEqual(r.status_code, 400)",
+   "self.assertIn('متكرر', r.get_json()['error'])"
+  ],
+  "test_phase3.py::TestResearchPayloadValidation::test_empty_title_rejected": [
+   "self.assertEqual(r.status_code, 400)",
+   "self.assertIn('عنوان', r.get_json()['error'])"
+  ],
+  "test_phase3.py::TestResearchPayloadValidation::test_name_without_letters_rejected": [
+   "self.assertEqual(r.status_code, 400)",
+   "self.assertIn('حروف', r.get_json()['error'])"
+  ],
+  "test_phase3.py::TestResearchPayloadValidation::test_overlong_sub_questions_rejected": [
+   "self.assertEqual(r.status_code, 400)"
+  ],
+  "test_phase3.py::TestResearchPayloadValidation::test_overlong_title_rejected": [
+   "self.assertEqual(r.status_code, 400)",
+   "self.assertIn('طويل', r.get_json()['error'])"
+  ],
+  "test_phase3.py::TestResearchPayloadValidation::test_single_name_rejected": [
+   "self.assertEqual(r.status_code, 400)",
+   "self.assertIn('اسمين', r.get_json()['error'])"
+  ],
+  "test_phase3.py::TestResearchPayloadValidation::test_six_names_rejected": [
+   "self.assertEqual(r.status_code, 400)",
+   "self.assertIn('5', r.get_json()['error'])"
+  ],
+  "test_phase3.py::TestResearchPayloadValidation::test_valid_payload_starts_a_task": [
+   "self.assertEqual(r.get_json()['task_id'], 'task-9')",
+   "self.assertEqual(r.status_code, 201)",
+   "self.assertEqual(start.call_args[0][0]['title'], 'أثر التحول الرقمي')",
+   "self.assertTrue(r.get_json()['success'])"
+  ],
+  "test_phase3.py::TestResearchSpec::test_confirmed_rules_pass_on_a_complete_paper": [
+   "self.assertNotIn('individual_attribution', fails)",
+   "self.assertNotIn('team_size_4_5', fails)",
+   "self.assertNotIn('topic_from_suggested', fails)"
+  ],
+  "test_phase3.py::TestResearchSpec::test_editable_default_is_used_when_set": [
+   "self.assertEqual(item['detail'], 'APA 7')",
+   "self.assertEqual(item['status'], 'default')"
+  ],
+  "test_phase3.py::TestResearchSpec::test_manual_and_default_rules_are_never_counted_as_pass": [
+   "self.assertEqual(result['enforced'], result['passed'] + result['failed'])",
+   "self.assertGreater(result['defaults'], 0)",
+   "self.assertGreater(result['manual'], 0)",
+   "self.assertNotIn('manual', [i['status'] for i in result['items'] if i['status'] == 'pass'])"
+  ],
+  "test_phase3.py::TestResearchSpec::test_missing_role_fails_attribution": [
+   "self.assertIn('individual_attribution', [i['id'] for i in result['items'] if i['status'] == 'fail'])"
+  ],
+  "test_phase3.py::TestResearchSpec::test_six_members_flag_the_ministry_ceiling": [
+   "self.assertEqual(item['status'], 'fail')",
+   "self.assertIn('4-5', item['detail'])"
+  ],
+  "test_phase3.py::TestResearchSpec::test_unconfirmed_rules_carry_no_official_source": [
+   "self.assertIn('قرار وزاري', rule['source'])",
+   "self.assertIn('مفيش مصدر', rule['source'])"
+  ],
+  "test_phase3.py::TestStats::test_broken_checkpoint_is_counted_not_swallowed": [
+   "self.assertEqual(s['bad_rows'], 1)",
+   "self.assertEqual(s['total'], 1)"
+  ],
+  "test_phase3.py::TestStats::test_empty_database_returns_zeros": [
+   "self.assertEqual(s['bad_rows'], 0)",
+   "self.assertEqual(s['success_rate'], 0)",
+   "self.assertEqual(s['total'], 0)"
+  ],
+  "test_phase3.py::TestTeamSizeConsistency::test_confirm_dialog_matches_spec": [
+   "self.assertEqual((int(m.group(1)), int(m.group(2))), (self.spec.TEAM_MIN, self.spec.TEAM_MAX))",
+   "self.assertIsNotNone(m, 'رسالة التأكيد مش موجودة في app.js')"
+  ],
+  "test_phase3.py::TestTeamSizeConsistency::test_engine_warning_fires_outside_the_published_range": [
+   "self.assertEqual(research_engine.team_size_warning(['x'] * n), '', f'تحذير مش في محله عند {n} أعضاء')",
+   "self.assertTrue(research_engine.team_size_warning(['x'] * n), f'مفيش تحذير عند {n} أعضاء')"
+  ],
+  "test_phase3.py::TestTeamSizeConsistency::test_form_counter_matches_spec": [
+   "self.assertEqual((int(m.group(1)), int(m.group(2))), (self.spec.TEAM_MIN, self.spec.TEAM_MAX))",
+   "self.assertIsNotNone(m, 'عداد الفريق مش موجود في app.js')"
+  ],
+  "test_phase3.py::TestTeamSizeConsistency::test_form_label_and_hint_match_spec": [
+   "self.assertEqual((int(lo), int(hi)), (self.spec.TEAM_MIN, self.spec.TEAM_MAX))",
+   "self.assertTrue(found, 'مفيش لابل 4-5 في index.html')"
+  ],
+  "test_phase3.py::TestTeamSizeConsistency::test_six_members_are_not_silently_dropped": [
+   "self.assertGreater(research_engine.MAX_TEAM_HARD_CAP, self.spec.TEAM_MAX, 'الحد الصلب لازم يعدّي 5 عشان الفريق 6 يتكتب فيه تحذير بدل ما يتقص')",
+   "self.assertIn('6', research_engine.team_size_warning(['x'] * 6))"
+  ],
+  "test_phase3.py::TestTeamSizeGate::test_four_members_pass": [
+   "self.assertEqual(item['status'], 'pass')"
+  ],
+  "test_phase3.py::TestTeamSizeGate::test_three_members_fail_the_published_team_size": [
+   "self.assertEqual(item['status'], 'fail')",
+   "self.assertIn('4-5', item['detail'])"
+  ],
+  "test_phase3.py::TestTopicsCache::test_known_subject_returns_ten_topics": [
+   "self.assertEqual(len(r.get_json()['topics']), 10)",
+   "self.assertEqual(r.status_code, 200)"
+  ],
+  "test_phase3.py::TestTopicsCache::test_second_read_comes_from_cache": [
+   "self.assertIs(first, second)"
+  ],
+  "test_phase3.py::TestTopicsCache::test_unknown_subject_returns_empty_list": [
+   "self.assertEqual(r.get_json()['topics'], [])",
+   "self.assertEqual(r.status_code, 200)"
+  ],
+  "test_style_and_sources.py::TestGenerationGates::test_blocked_reference_is_kept_and_flagged": [
+   "self.assertEqual(result['reference_check']['blocked'], 1)",
+   "self.assertEqual(result['reference_flags'][result['references'].index(ref)], 'needs_check')",
+   "self.assertIn(ref, result['references'])",
+   "self.assertTrue(any(('بيرفض الفحص' in w for w in result['warnings'])))"
+  ],
+  "test_style_and_sources.py::TestGenerationGates::test_dead_reference_is_removed_and_style_is_rewritten": [
+   "self.assertEqual(result['references'], ['C (2022). Another good source. https://good.example.org/z'])",
+   "self.assertGreaterEqual(result['reference_check']['dropped'], 1)",
+   "self.assertIn('spec_check', result)",
+   "self.assertIn('style_check', result)",
+   "self.assertNotIn('B (2021). Dead. https://dead.example.org/y', result['references'])",
+   "self.assertNotIn('من الجدير بالذكر', result['introduction'])",
+   "self.assertTrue(any(('اتشال' in w for w in result['warnings'])))"
+  ],
+  "test_style_and_sources.py::TestGenerationGates::test_offline_keeps_references_but_warns": [
+   "self.assertEqual(len(result['references']), 2)",
+   "self.assertEqual(result['reference_check']['mode'], 'offline')",
+   "self.assertTrue(any(('تعذر التحقق' in w for w in result['warnings'])))"
+  ],
+  "test_style_and_sources.py::TestProviderErrors::test_429_becomes_an_arabic_hint": [
+   "self.assertIn('مشغول', msg)"
+  ],
+  "test_style_and_sources.py::TestProviderErrors::test_chain_failure_headline_is_arabic_and_detail_follows": [
+   "self.assertIn('HTTP 429', text)",
+   "self.assertIn('مشغول', text.split('||')[0])",
+   "self.assertRaises(RuntimeError)"
+  ],
+  "test_style_and_sources.py::TestProviderErrors::test_unknown_error_has_no_hint": [
+   "self.assertEqual(ai_providers.friendly_error('weird thing'), '')"
+  ],
+  "test_style_and_sources.py::TestRewriteActuallyChangesText::test_guard_reports_true_remaining_count_after_rewrite": [
+   "self.assertLess(len(after), len(before))",
+   "self.assertTrue(before)"
+  ],
+  "test_style_and_sources.py::TestRewriteActuallyChangesText::test_no_match_reports_zero_changes": [
+   "self.assertEqual(style_guard.apply_rewrites(data, {'غير موجود.': 'بديل.'}), 0)"
+  ],
+  "test_style_and_sources.py::TestRewriteActuallyChangesText::test_spacing_and_diacritics_difference_still_replaces": [
+   "self.assertEqual(changed, 1)",
+   "self.assertIn('التعليم تغير فعلا.', data['introduction'])",
+   "self.assertNotIn('الجدير', data['introduction'])"
+  ],
+  "test_style_and_sources.py::TestSourceCheck::test_blocked_site_is_kept_for_review_not_dropped": [
+   "self.assertEqual(len(res['blocked']), 1)",
+   "self.assertEqual(len(res['dropped']), 0)"
+  ],
+  "test_style_and_sources.py::TestSourceCheck::test_dedupe_and_apa_shape": [
+   "self.assertEqual(len(source_check.apa_shape_issues(['قصير', 'Smith, J. (2020). A long enough title.'])), 1)",
+   "self.assertEqual(source_check.dedupe(['a (2020)', 'a (2020)', 'b (2021)']), ['a (2020)', 'b (2021)'])"
+  ],
+  "test_style_and_sources.py::TestSourceCheck::test_extracts_doi_and_url": [
+   "self.assertEqual(source_check.extract_locator('see https://example.org/a.'), ('url', 'https://example.org/a'))",
+   "self.assertEqual(source_check.extract_locator('x doi:10.1038/nature12373 y'), ('doi', '10.1038/nature12373'))",
+   "self.assertEqual(source_check.extract_locator('كتاب بلا رابط (2019).'), (None, None))"
+  ],
+  "test_style_and_sources.py::TestSourceCheck::test_network_error_is_not_a_dead_reference": [
+   "self.assertEqual(len(res['dropped']), 0)",
+   "self.assertEqual(len(res['errored']), 1)",
+   "self.assertEqual(res['mode'], 'offline')"
+  ],
+  "test_style_and_sources.py::TestSourceCheck::test_verified_and_dropped": [
+   "self.assertEqual(len(res['dropped']), 1)",
+   "self.assertEqual(len(res['no_locator']), 1)",
+   "self.assertEqual(len(res['verified']), 1)",
+   "self.assertEqual(res['mode'], 'checked')"
+  ],
+  "test_style_and_sources.py::TestStyleGuard::test_apply_rewrites_replaces_in_place": [
+   "self.assertEqual(data['individual_research'][0]['paragraphs'][0], 'الطلاب تعبوا.')",
+   "self.assertEqual(data['introduction'], 'التعليم تغير فعلا.')",
+   "self.assertEqual(n, 2)"
+  ],
+  "test_style_and_sources.py::TestStyleGuard::test_banned_phrase_is_detected": [
+   "self.assertTrue(any((i['kind'] == 'banned_phrase' for i in issues)))"
+  ],
+  "test_style_and_sources.py::TestStyleGuard::test_bullet_inside_prose_is_detected": [
+   "self.assertTrue(any((i['kind'] == 'bullet_in_prose' for i in style_guard.find_ai_patterns(data))))"
+  ],
+  "test_style_and_sources.py::TestStyleGuard::test_clean_prose_has_no_issues": [
+   "self.assertEqual(style_guard.find_ai_patterns(data), [])"
+  ],
+  "test_style_and_sources.py::TestStyleGuard::test_offending_sentences_targets_repeated_openers": [
+   "self.assertIn('يعد التعليم بوابة المستقبل.', targets)"
+  ],
+  "test_style_and_sources.py::TestStyleGuard::test_repeated_opener_is_detected": [
+   "self.assertTrue(any((i['kind'] == 'repeated_opener' for i in style_guard.find_ai_patterns(data))))"
+  ],
+  "test_task_manager.py::TestTaskManagerLifecycle::test_complete_task_lifecycle": [
+   "self.assertEqual(data['step'], checkpoint)",
+   "self.assertEqual(data['total_steps'], 10)",
+   "self.assertEqual(task['attempts'], 1)",
+   "self.assertEqual(task['attempts'], 1)",
+   "self.assertEqual(task['attempts'], 2)",
+   "self.assertEqual(task['checkpoint'], 10)",
+   "self.assertEqual(task['checkpoint'], 10)",
+   "self.assertEqual(task['checkpoint'], 3)",
+   "self.assertEqual(task['progress'], 100)",
+   "self.assertEqual(task['progress'], 100)",
+   "self.assertEqual(task['status'], 'interrupted')",
+   "self.assertEqual(task['status'], 'running')",
+   "self.assertGreaterEqual(task['checkpoint'], checkpoint)",
+   "self.assertGreaterEqual(task['progress'], 10)",
+   "self.assertIn(recovery_id, tm.recover_interrupted_tasks())",
+   "self.assertIsNotNone(task['finished_at'])",
+   "self.assertTrue(any(('إيقاف' in log['message'] for log in logs)))",
+   "self.assertTrue(any(('انقطاع' in log['message'] for log in tm.get_task_logs(recovery_id))))",
+   "self.assertTrue(task_id)",
+   "self.assertTrue(tm.resume_task(recovery_id))",
+   "self.assertTrue(tm.resume_task(task_id))",
+   "self.assertTrue(tm.stop_task(task_id))"
+  ],
+  "test_task_manager.py::TestTaskManagerLifecycle::test_progress_bounds_rejected": [
+   "self.assertRaises(ValueError)"
+  ]
+ },
+ "tree": "/home/sandbox/p4base"
+}

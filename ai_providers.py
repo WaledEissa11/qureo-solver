@@ -5,6 +5,36 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+# أخطاء الموديل بتتحوّل لرسالة عربي يقدر الطالب يتصرف على أساسها
+ERROR_HINTS = (
+    ("429", "الموديل مشغول دلوقتي (حد الاستخدام) — جرّب بعد دقيقة"),
+    ("rate limit", "الموديل مشغول دلوقتي (حد الاستخدام) — جرّب بعد دقيقة"),
+    ("quota", "خلص رصيد الموديل — راجع حساب المزوّد أو جرّب مزوّد تاني"),
+    ("401", "مفتاح الموديل مش صالح — راجع .env"),
+    ("403", "المفتاح مش مسموح له بالموديل ده — راجع .env"),
+    ("timeout", "الموديل اتأخر في الرد — جرّب تاني"),
+    ("timed out", "الموديل اتأخر في الرد — جرّب تاني"),
+    ("connection", "مفيش اتصال بالنت — اتأكد من الشبكة وجرّب تاني"),
+)
+
+
+def friendly_error(message):
+    """Translate a provider error into one Arabic line the student can act on."""
+    low = str(message or "").lower()
+    for needle, hint in ERROR_HINTS:
+        if needle in low:
+            return hint
+    return ""
+
+
+def _retry_after_seconds(resp, default):
+    try:
+        value = float(resp.headers.get("Retry-After", ""))
+        return max(1.0, min(20.0, value))
+    except (TypeError, ValueError):
+        return default
+
+
 def _clean_json(txt):
     txt = (txt or "").strip()
     if txt.startswith("```"):
@@ -28,7 +58,7 @@ class GeminiProvider(BaseProvider):
         self.api_key = os.getenv("GEMINI_API_KEY")
         self.model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
         self.timeout = int(os.getenv("GEMINI_TIMEOUT", "90"))
-        self.max_retries = 2
+        self.max_retries = 3
 
     def available(self):
         return bool(self.api_key)
@@ -52,8 +82,9 @@ class GeminiProvider(BaseProvider):
                     payload["generationConfig"].pop("thinkingConfig", None)
                     r = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
                 if r.status_code == 429 or r.status_code >= 500:
-                    time.sleep(2 ** attempt)
+                    wait = _retry_after_seconds(r, 2 ** attempt)
                     last_err = f"HTTP {r.status_code}"
+                    time.sleep(wait)
                     continue
                 r.raise_for_status()
                 data = r.json()
@@ -182,4 +213,10 @@ class AIChain:
             except Exception as e:
                 errors.append(f"{p.name}: {str(e)[:150]}")
                 continue
-        raise RuntimeError("All AI providers failed → " + " | ".join(errors))
+        hint = ""
+        for err in errors:
+            hint = friendly_error(err) or hint
+            if hint:
+                break
+        head = hint or "كل مزوّدي الموديل فشلوا — جرّب تاني بعد شوية"
+        raise RuntimeError(head + " || " + " | ".join(errors))

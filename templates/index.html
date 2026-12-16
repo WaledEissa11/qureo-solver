@@ -79,11 +79,11 @@
     </details>
     <label class="block text-[13px] font-bold mb-1">الأسئلة الفرعية (اختياري)</label>
     <textarea id="rSub" class="field h-14 mb-3" placeholder="سؤال فرعي في كل سطر..."></textarea>
-    <label class="block text-[13px] font-bold mb-1">أسماء الفريق (2-5 طلاب) *</label>
+    <label class="block text-[13px] font-bold mb-1">أسماء الفريق (4-5 طلاب حسب المواصفات) *</label>
     <textarea id="rTeam" class="field h-16 mb-1.5" placeholder="Walid, محمد, سارة, عمر, ليلى"></textarea>
     <div class="flex justify-between mb-3">
       <span id="teamCount" class="text-[11px] font-bold text-amber-400">0 / 5 طلاب</span>
-      <span class="text-[10px] text-gray-600">5 أسماء = الهيكل الرسمي الكامل</span>
+      <span class="text-[10px] text-gray-600">4-5 أسماء = الهيكل الرسمي الكامل</span>
     </div>
     <label class="block text-[13px] font-bold mb-1">لغة المخرجات</label>
     <div class="flex gap-1.5 mb-4">
@@ -101,6 +101,10 @@
     <div class="flex justify-between text-[10.5px] text-gray-400 mb-1 font-code"><span>PROGRESS</span><span id="rPct">0%</span></div>
     <div class="pbar mb-2"><i id="rBar"></i></div>
     <div id="rStep" class="text-xs text-purple-300 mb-3 min-h-[18px]">في انتظار بدء التوليد...</div>
+    <div id="rErrBox" class="hidden mb-3 rounded-xl border border-red-500/30 bg-red-900/20 px-3 py-2 text-[11.5px] text-red-200 items-center justify-between gap-2 flex">
+      <span id="rErrText" class="flex-1 break-words"></span>
+      <button id="rRetryBtn" onclick="retryResearch()" class="btn btn-ghost px-3 py-1.5 rounded-lg text-[11px] font-bold text-red-200 border-red-500/40 shrink-0">إعادة المحاولة</button>
+    </div>
     <div class="term flex flex-col overflow-hidden flex-1" style="min-height:240px">
       <div class="term-head">
         <span class="dot bg-red-500/80"></span><span class="dot bg-yellow-500/80"></span><span class="dot bg-green-500/80"></span>
@@ -162,6 +166,7 @@
       <div class="flex justify-between items-center mt-3">
         <span class="text-[10.5px] text-gray-500">الملفات جاهزة على السيرفر — التحميل مباشر</span>
         <button onclick="dlPPT()" class="btn btn-ghost px-3 py-1.5 rounded-lg text-[11px] font-bold text-orange-300 border-orange-500/30 hover:border-orange-400">+ PowerPoint</button>
+        <button onclick="dlJSON()" class="btn btn-ghost px-3 py-1.5 rounded-lg text-[11px] font-bold text-emerald-300 border-emerald-500/30 hover:border-emerald-400">+ JSON</button>
       </div>
     </div>
   </div>
@@ -212,6 +217,19 @@
     <option>اللغة العربية</option><option>التاريخ</option><option>اللغة الإنجليزية</option>
     <option>الرياضيات</option><option>العلوم المتكاملة</option><option>البرمجة</option>
   </select>
+  <label class="block text-[13px] font-bold mb-1">عدد كلمات البحث (من - إلى)</label>
+  <div class="flex gap-2 mb-3">
+    <input id="sWordsMin" class="field" inputmode="numeric" placeholder="3000">
+    <input id="sWordsMax" class="field" inputmode="numeric" placeholder="5000">
+  </div>
+  <label class="block text-[13px] font-bold mb-1">نظام التوثيق</label>
+  <input id="sCitation" class="field mb-1" placeholder="توثيق دقيق (APA 7 مقترح)">
+  <p class="text-[10.5px] text-gray-500 mb-3">البنود دي (عدد الكلمات/التوثيق) مفيش لها مواصفات رسمية منشورة من الوزارة — دي افتراضات تقدر تعدلها.</p>
+  <label class="flex items-center gap-2 mb-1 text-[13px] font-bold">
+    <input id="sCheckSources" type="checkbox" class="w-4 h-4 accent-emerald-500" checked>
+    التحقق من روابط المراجع (DOI / الروابط)
+  </label>
+  <p class="text-[10.5px] text-gray-500 mb-3">بيستهلك طلبات نت: حوالي 1.5 ثانية على نت سريع (12 مرجع = 11 طلب)، وممكن توصل 6 ثواني لو النت ضعيف. اقفله لو المفتاح محدود وراجع المراجع بنفسك.</p>
   <button onclick="saveSettings()" class="btn btn-royal w-full py-3 rounded-xl font-extrabold">حفظ الإعدادات</button>
 </div>
 </section>

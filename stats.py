@@ -28,6 +28,7 @@ def compute_stats():
 
     total_words = 0
     subjects = {}
+    bad_rows = 0
     for r in rows:
         if r["status"] != "completed" or not r["checkpoint_data"]:
             continue
@@ -40,7 +41,7 @@ def compute_stats():
                 if subj:
                     subjects[subj] = subjects.get(subj, 0) + 1
         except Exception:
-            pass
+            bad_rows += 1
 
     most_subject = max(subjects, key=subjects.get) if subjects else None
 
@@ -60,4 +61,5 @@ def compute_stats():
         "success_rate": success_rate, "total_words": total_words,
         "most_used_subject": most_subject,
         "avg_duration_seconds": avg_duration, "by_status": by_status,
+        "bad_rows": bad_rows,
     }

@@ -1,7 +1,9 @@
 import hmac
 import json
 import os
+import re
 import ipaddress
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 from flask import Flask, jsonify, request, render_template, Response
 from config import HOST, PORT, GEMINI_MODEL, MAX_CONTENT_LENGTH
@@ -17,6 +19,74 @@ EXTRA_HOSTS = {h.strip().lower() for h in os.getenv("QUREO_EXTRA_HOSTS", "").spl
 BASIC_AUTH = os.getenv("QUREO_BASIC_AUTH", "").strip()
 # fail closed: a tunnelled host must have auth unless explicitly waived
 ALLOW_TUNNEL_NO_AUTH = os.getenv("QUREO_ALLOW_TUNNEL_NO_AUTH", "0") == "1"
+
+
+# ---- topics.json: parsed once, re-read only when the file changes ----
+_TOPICS_CACHE = {"mtime": None, "data": {}}
+
+
+def load_topics():
+    """Return topics.json as a dict. Cached by mtime so a page load or a
+    topics request does not re-read and re-parse the file every time."""
+    from pathlib import Path as _P
+    tp = _P(__file__).resolve().parent / "topics.json"
+    try:
+        mtime = tp.stat().st_mtime
+    except OSError:
+        _TOPICS_CACHE["mtime"], _TOPICS_CACHE["data"] = None, {}
+        return {}
+    if _TOPICS_CACHE["mtime"] == mtime:
+        return _TOPICS_CACHE["data"]
+    try:
+        data = json.loads(tp.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except Exception as exc:
+        app.logger.warning("topics.json could not be read: %s", exc)
+        data = {}
+    _TOPICS_CACHE["mtime"] = mtime
+    _TOPICS_CACHE["data"] = data
+    return data
+
+
+LOG_TAIL = 200
+MAX_TITLE_LEN = 300
+MAX_NAME_LEN = 60
+MAX_SUBQ_LEN = 2000
+
+
+def split_team(raw):
+    return [n.strip() for n in re.split(r"[,\n،;]+", raw or "") if n.strip()]
+
+
+def validate_research_payload(data):
+    """Return an Arabic error message for a bad payload, or None when it is fine."""
+    if not isinstance(data, dict):
+        return "بيانات غير صالحة"
+    title = (data.get("title") or "").strip()
+    if not title:
+        return "عنوان البحث مطلوب"
+    if len(title) > MAX_TITLE_LEN:
+        return f"عنوان البحث طويل جدًا — الحد {MAX_TITLE_LEN} حرف"
+    names = split_team(data.get("team") or "")
+    if len(names) < 2:
+        return "أدخل اسمين على الأقل لفريق البحث"
+    if len(names) > 5:
+        return "الحد الأقصى 5 طلاب في الفريق"
+    seen = {}
+    for n in names:
+        if len(n) > MAX_NAME_LEN:
+            return f"اسم طويل جدًا — الحد {MAX_NAME_LEN} حرف للاسم الواحد"
+        if not re.search(r"[^\W\d_]", n, re.UNICODE):
+            return f"اسم غير صالح: «{n}» — لازم يحتوي على حروف"
+        key = re.sub(r"\s+", " ", n).casefold()
+        seen[key] = seen.get(key, 0) + 1
+    for n in names:
+        if seen[re.sub(r"\s+", " ", n).casefold()] > 1:
+            return f"في اسم متكرر في الفريق: «{n}»"
+    if len(data.get("sub_questions") or "") > MAX_SUBQ_LEN:
+        return f"الأسئلة الفرعية طويلة جدًا — الحد {MAX_SUBQ_LEN} حرف"
+    return None
 
 
 def _is_private_ip(hostname):
@@ -90,16 +160,7 @@ def guard():
 
 @app.route("/", methods=["GET"])
 def index():
-    import json as _json
-    from pathlib import Path as _P
-    tp = _P(__file__).resolve().parent / "topics.json"
-    topics = {}
-    if tp.exists():
-        try:
-            topics = _json.loads(tp.read_text(encoding="utf-8"))
-        except Exception:
-            topics = {}
-    return render_template("index.html", topics=topics)
+    return render_template("index.html", topics=load_topics())
 
 @app.route("/health", methods=["GET"])
 def health():
@@ -124,14 +185,16 @@ def create_code_task():
 def create_research_task():
     if not request.is_json: return jsonify({"error": "JSON required"}), 415
     data = request.get_json()
-    if not data.get("title"): return jsonify({"error": "عنوان البحث مطلوب"}), 400
+    problem = validate_research_payload(data)
+    if problem:
+        return jsonify({"error": problem}), 400
     task_data = {
         "task_type": "research",
-        "title": data.get("title", ""),
+        "title": (data.get("title") or "").strip(),
         "sub_questions": data.get("sub_questions", ""),
         "subject": data.get("subject", "اللغة العربية"),
         "output_language": data.get("output_language", "العربية"),
-        "team": data.get("team", ""),
+        "team": ", ".join(split_team(data.get("team") or "")),
         "mode": data.get("mode", "express"),
         "theme_color": data.get("theme_color", "أخضر زيتي / ذهبي"),
     }
@@ -171,7 +234,7 @@ def list_tasks():
 def task_detail(task_id):
     task = tm.get_task(task_id)
     if not task: return jsonify({"error": "Task not found"}), 404
-    return jsonify({"task": task, "logs": tm.get_task_logs(task_id)})
+    return jsonify({"task": task, "logs": tm.get_task_logs(task_id, limit=LOG_TAIL)})
 
 @app.route("/api/tasks/<task_id>", methods=["DELETE"])
 def task_delete(task_id):
@@ -208,7 +271,9 @@ def api_set_settings():
     if not request.is_json: return jsonify({"error": "JSON required"}), 415
     data = request.get_json()
     if not isinstance(data, dict): return jsonify({"error": "Invalid body"}), 400
-    allowed_keys = {"default_team", "default_subject", "default_mode", "default_language"}
+    allowed_keys = {"default_team", "default_subject", "default_mode", "default_language",
+                    "spec_words_min", "spec_words_max", "spec_citation_style",
+                    "check_sources"}
     for k, v in data.items():
         if k in allowed_keys: set_setting(k, str(v))
     return jsonify({"success": True, "settings": get_all_settings()})
@@ -242,15 +307,7 @@ def task_docx(task_id):
 @app.route("/api/research/topics", methods=["GET"])
 def research_topics():
     subject = request.args.get("subject", "اللغة العربية")
-    from pathlib import Path as _P
-    tp = _P(__file__).resolve().parent / "topics.json"
-    if not tp.exists():
-        return jsonify({"topics": []})
-    try:
-        data = json.loads(tp.read_text(encoding="utf-8"))
-        return jsonify({"topics": data.get(subject, [])})
-    except Exception as e:
-        return jsonify({"topics": [], "error": str(e)}), 500
+    return jsonify({"topics": load_topics().get(subject, [])})
 
 
 @app.route("/api/tasks/<task_id>/pdf", methods=["GET"])
@@ -281,6 +338,31 @@ def task_pdf(task_id):
 
 
 
+@app.route("/api/tasks/<task_id>/json", methods=["GET"])
+def task_json(task_id):
+    task = tm.get_task(task_id)
+    if not task:
+        return jsonify({"error": "Task not found"}), 404
+    if task["status"] != "completed" or not task.get("checkpoint_data"):
+        return jsonify({"error": "Task not completed"}), 400
+    try:
+        cd = json.loads(task["checkpoint_data"])
+        result = cd.get("result") or {}
+    except Exception:
+        return jsonify({"error": "Invalid task data"}), 400
+    payload = json.dumps({
+        "task_id": task_id,
+        "saved_at": datetime.now(timezone.utc).isoformat(),
+        "original_data": cd.get("original_data") or {},
+        "result": result,
+    }, ensure_ascii=False, indent=2)
+    return Response(
+        payload,
+        mimetype="application/json",
+        headers={"Content-Disposition": f'attachment; filename="research_{task_id}.json"'}
+    )
+
+
 @app.after_request
 def add_no_cache(resp):
     if resp.mimetype == "text/html":
@@ -291,6 +373,8 @@ def add_no_cache(resp):
 
 @app.errorhandler(404)
 def e404(error): return jsonify({"error": "Not found"}), 404
+@app.errorhandler(405)
+def e405(error): return jsonify({"error": "Method not allowed"}), 405
 @app.errorhandler(413)
 def e413(error): return jsonify({"error": "Request too large"}), 413
 @app.errorhandler(500)
@@ -302,7 +386,7 @@ if __name__ == "__main__":
     init_db()
     tm.recover_interrupted_tasks()
     print("=" * 40)
-    print("QUREO SOLVER V6")
+    print("BAHTHLAB by:waled")
     print(f"LOCAL SERVER: http://{HOST}:{PORT}")
     print(f"MODEL: {GEMINI_MODEL}")
     print("MODE: LOCAL ONLY")

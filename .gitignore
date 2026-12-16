@@ -20,3 +20,13 @@ logs/
 
 # os
 .DS_Store
+
+# محلي: نسخ احتياطية وملفات مؤقتة متتكوميتش
+app.py.bak_*
+*.bak_*
+*.bak
+*.before_frontend_*
+archive_*/
+backups_*/
+server.log
+exports/
