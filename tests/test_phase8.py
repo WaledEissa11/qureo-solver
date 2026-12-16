@@ -75,12 +75,13 @@ class TestProviderErrorMessages(unittest.TestCase):
         self.assertIn("المفتاح", msg)
 
     def test_openrouter_default_is_a_model_that_exists(self):
+        # اتغيّر في مرحلة 9: الافتراضي بقى موديل :free لأن المشروع كله مجاني بقرار واليد.
         import inspect
         import re
         src = inspect.getsource(ai_providers.OpenRouterProvider.__init__)
         default = re.search(r'os\.getenv\("OPENROUTER_MODEL", "([^"]+)"\)', src)
         self.assertIsNotNone(default)
-        self.assertEqual(default.group(1), "openai/gpt-4o-mini")
+        self.assertTrue(default.group(1).endswith(":free"), default.group(1))
 
 
 if __name__ == "__main__":

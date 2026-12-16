@@ -1,8 +1,39 @@
-"""ai_providers.py — Multi-provider AI chain (Gemini + Groq + OpenRouter)."""
-import os, json, re, time
+"""ai_providers.py — Multi-provider AI chain (Gemini + Groq + OpenRouter).
+
+قرار واليد الثابت: المشروع كله مجاني — مفيش مفتاح مدفوع ومفيش رصيد. الملف ده مبني
+على القيد ده:
+- كل الافتراضيات موديلات مجانية.
+- بين كل نداء موديل ونداء تاني فاصل زمني، وبيكبر تدريجياً لو المزوّد رد 429،
+  وبيحترم Retry-After اللي المزوّد بيبعته.
+- 429 مش بيكسّر البحث: بنتحوّل للمزوّد اللي بعده في نفس النداء، ولو الكل رد 429
+  بنستنى ونعيد نفس النداء عدد محدود من المرات (مفيش إعادة لا نهائية).
+- أي فشل بيتسجّل بكود الـHTTP والموديل وحجم الطلب اللي بعتناه وجسم الرد الخام
+  كامل في logs/ai_errors.log، وملخصه بيرجع في رسالة الخطأ نفسها.
+"""
+import json
+import os
+import re
+import time
+from pathlib import Path
+
 import requests
 from dotenv import load_dotenv
+
 load_dotenv()
+
+try:  # مجلد اللوج من config؛ لو مش متاح بنشتغل من غير ملف لوج
+    from config import LOG_DIR
+except Exception:  # pragma: no cover
+    LOG_DIR = None
+
+
+ERROR_LOG_NAME = "ai_errors.log"
+DEFAULT_CALL_INTERVAL = 6.0    # ثواني بين أي نداءين — كافية لحدود المزوّدين المجانيين
+MAX_CALL_INTERVAL = 60.0       # سقف الفاصل لو المزوّد فضل يرد 429
+DEFAULT_RATE_ROUNDS = 2        # جولات إعادة النداء لما كل المزوّدين يردوا 429
+MAX_WAIT = 60.0                # سقف أي انتظار
+BODY_IN_MESSAGE = 2000         # قد إيه من جسم الرد يظهر في رسالة الخطأ
+BODY_IN_LOG = 20000            # قد إيه من جسم الرد يتكتب في اللوج (كامل عملياً)
 
 
 # أخطاء الموديل بتتحوّل لرسالة عربي يقدر الطالب يتصرف على أساسها
@@ -45,12 +76,219 @@ def friendly_error(message):
     return ""
 
 
-def _retry_after_seconds(resp, default):
+# ---------------------------------------------------------------------------
+# أخطاء المزوّدين: نوع واضح بيشيل التفاصيل بدل ما تتبلع
+# ---------------------------------------------------------------------------
+class ProviderError(RuntimeError):
+    """فشل من مزوّد — ومعاه كود الـHTTP والموديل وحجم الطلب وجسم الرد الخام."""
+
+    def __init__(self, message, provider="", model="", status=None, body="",
+                 payload_bytes=None, retry_after=None, rate_limited=False,
+                 unreachable=False):
+        super().__init__(message)
+        self.provider = provider
+        self.model = model
+        self.status = status
+        self.body = body or ""
+        self.payload_bytes = payload_bytes
+        self.retry_after = retry_after
+        self.rate_limited = bool(rate_limited)
+        self.unreachable = bool(unreachable)
+
+
+class ProviderRateLimited(ProviderError):
+    """المزوّد رد 429 — بنحوّل للمزوّد اللي بعده بدل ما البحث كله يفشل."""
+
+    def __init__(self, message, **kwargs):
+        kwargs["rate_limited"] = True
+        super().__init__(message, **kwargs)
+
+
+class ProviderUnreachable(ProviderError):
+    """مشكلة شبكة/تأخير — نفس المعالجة: مزوّد تاني، وبعدين إعادة محدودة."""
+
+    def __init__(self, message, **kwargs):
+        kwargs["unreachable"] = True
+        super().__init__(message, **kwargs)
+
+
+class QuotaExhausted(ProviderRateLimited):
+    """كل المزوّدين ردوا 429 (أو الشبكة وقعت معاهم) بعد كل الجولات.
+
+    مش فشل نهائي: البحث بيتحفظ عند آخر قسم خلص، ويستأنف لوحده لما الحصة ترجع.
+    الحالة المحفوظة بتتحط في .state عن طريق المحرك.
+    """
+
+    def __init__(self, message, retry_after=None, providers=None, state=None):
+        super().__init__(message, provider=",".join(providers or []),
+                         retry_after=retry_after)
+        self.providers = list(providers or [])
+        self.state = state
+
+
+# ---------------------------------------------------------------------------
+# الفاصل بين النداءات (pacer)
+# ---------------------------------------------------------------------------
+class _Pacer:
+    """بيفرض فاصل بين أي نداءين، وبيكبّر الفاصل لو المزوّد رد 429."""
+
+    def __init__(self, interval):
+        try:
+            self.base = max(0.0, float(interval))
+        except (TypeError, ValueError):
+            self.base = 0.0
+        self.interval = self.base
+        self.next_at = 0.0
+
+    def wait(self):
+        now = time.monotonic()
+        if self.next_at > now:
+            time.sleep(self.next_at - now)
+        self.next_at = time.monotonic() + self.interval
+
+    def penalize(self, seconds):
+        """429: الفاصل بيتضاعف (بحد أقصى)، والنداء الجاي بيستنى اللي المزوّد قاله."""
+        grown = self.interval * 2 if self.interval else self.base
+        self.interval = min(MAX_CALL_INTERVAL, max(self.base, grown))
+        try:
+            asked = float(seconds or 0)
+        except (TypeError, ValueError):
+            asked = 0.0
+        wait = min(MAX_WAIT, max(asked, self.interval))
+        self.next_at = max(self.next_at, time.monotonic() + wait)
+        return wait
+
+    def success(self):
+        """بعد نداء ناجح الفاصل بيرجع بالراحة لنصه لحد الأساس."""
+        self.interval = max(self.base, self.interval / 2)
+
+
+# ---------------------------------------------------------------------------
+# أدوات مساعدة
+# ---------------------------------------------------------------------------
+def payload_size(body):
+    """حجم الـpayload اللي بعتناه فعلاً بالبايت."""
     try:
-        value = float(resp.headers.get("Retry-After", ""))
-        return max(1.0, min(20.0, value))
+        return len(json.dumps(body, ensure_ascii=False).encode("utf-8"))
+    except Exception:
+        return -1
+
+
+def _resp_text(resp):
+    try:
+        return resp.text or ""
+    except Exception:
+        return ""
+
+
+def rate_headers(resp):
+    """هيدرز الحصة اللي المزوّد بيرجعها — بتقول فاضل كام بالظبط."""
+    keep = {}
+    try:
+        for key, value in (resp.headers or {}).items():
+            low = str(key).lower()
+            if low.startswith("x-ratelimit") or low in ("retry-after", "retry-after-ms"):
+                keep[low] = str(value)
+    except Exception:
+        pass
+    return keep
+
+
+def _parse_wait_value(raw):
+    """Retry-After ممكن يكون ثواني، أو '1s'/'250ms' في هيدرز تانية."""
+    text = str(raw or "").strip().lower()
+    if not text:
+        return None
+    mult = 1.0
+    if text.endswith("ms"):
+        text, mult = text[:-2], 0.001
+    elif text.endswith("s"):
+        text = text[:-1]
+    try:
+        return max(1.0, min(MAX_WAIT, float(text) * mult))
     except (TypeError, ValueError):
-        return default
+        return None
+
+
+def retry_after(resp, default=None):
+    """امتى نرجع للمزوّد — من هيدرز المزوّد نفسه لو بيقولها."""
+    headers = getattr(resp, "headers", None) or {}
+    for name in ("Retry-After", "retry-after", "retry-after-ms",
+                 "x-ratelimit-reset-requests", "x-ratelimit-reset-tokens"):
+        try:
+            raw = headers.get(name)
+        except Exception:
+            raw = None
+        if raw:
+            parsed = _parse_wait_value(raw)
+            if parsed is not None:
+                return parsed
+    return default
+
+
+def vendor_message(resp):
+    """رسالة المزوّد نفسه من جسم الرد — عشان 400 ما تبقاش «رد غير مفهوم»."""
+    try:
+        data = resp.json()
+    except Exception:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    err = data.get("error")
+    if isinstance(err, dict):
+        bits = [str(err.get("message") or "").strip()]
+        for key in ("type", "code"):
+            if err.get(key):
+                bits.append(f"{key}={err[key]}")
+        if err.get("failed_generation"):
+            bits.append("failed_generation=" + str(err["failed_generation"])[:600])
+        return " — ".join([b for b in bits if b])
+    if isinstance(err, str):
+        return err
+    if data.get("message"):
+        return str(data["message"])
+    return ""
+
+
+def log_failure(provider, model, status, size, body, extra=None):
+    """كل فشل بيتكتب في logs/ai_errors.log بجسم الرد الخام كامل."""
+    if not LOG_DIR:
+        return None
+    try:
+        path = Path(LOG_DIR) / ERROR_LOG_NAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "provider": provider,
+            "model": model,
+            "status": status,
+            "payload_bytes": size,
+            "body": (body or "")[:BODY_IN_LOG],
+            "body_length": len(body or ""),
+        }
+        record.update(extra or {})
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return str(path)
+    except Exception:
+        return None
+
+
+def failure_message(provider, model, resp, size, body, head=None):
+    """رسالة خطأ واحدة فيها كل اللي محتاجينه للتشخيص."""
+    status = getattr(resp, "status_code", None)
+    parts = [head or explain_http(provider, model, status)]
+    parts.append(f"الموديل: {model}")
+    parts.append(f"حجم الطلب اللي بعتناه: {size} بايت")
+    said = vendor_message(resp)
+    if said:
+        parts.append(f"رسالة المزوّد: {said}")
+    headers = rate_headers(resp)
+    if headers:
+        parts.append("هيدرز الحصة: " + ", ".join(f"{k}={headers[k]}" for k in sorted(headers)))
+    text = body if body is not None else _resp_text(resp)
+    parts.append(f"جسم الرد الخام ({len(text)} حرف): {text[:BODY_IN_MESSAGE]}")
+    return " | ".join(parts)
 
 
 def _clean_json(txt):
@@ -64,25 +302,147 @@ def _clean_json(txt):
     return txt
 
 
+def strip_trailing_commas(txt):
+    """بيشيل الفاصلة الزايدة قبل ] أو } من غير ما يلمس اللي جوه النصوص."""
+    out = []
+    in_string = False
+    escaped = False
+    total = len(txt)
+    i = 0
+    while i < total:
+        ch = txt[i]
+        if in_string:
+            out.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < total and txt[j] in " \t\r\n":
+                j += 1
+            if j < total and txt[j] in "]}":
+                i += 1  # الفاصلة الزايدة بتترمي
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def parse_model_json(provider, model, txt):
+    """JSON الموديل: بنصلّح الفاصلة الزايدة، ولو لسه مكسور بنقول الموضع بالظبط."""
+    cleaned = _clean_json(txt)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError as exc:
+        repaired = strip_trailing_commas(cleaned)
+        if repaired != cleaned:
+            try:
+                return json.loads(repaired)
+            except json.JSONDecodeError:
+                cleaned = repaired
+        pos = getattr(exc, "pos", 0) or 0
+        window = cleaned[max(0, pos - 80): pos + 80]
+        log_failure(provider, model, None, None, cleaned,
+                    {"kind": "json", "error": str(exc), "pos": pos})
+        raise RuntimeError(
+            f"{provider}: رد الموديل «{model}» مش JSON صالح — {exc} | "
+            f"حوالين الموضع: ...{window}... | طول الرد: {len(cleaned)} حرف")
+
+
+# ---------------------------------------------------------------------------
+# المزوّدين
+# ---------------------------------------------------------------------------
 class BaseProvider:
     name = "base"
-    def available(self): return False
-    def call_json(self, prompt, max_tokens=8192, required_keys=None): raise NotImplementedError
+    pacer = None
+
+    def available(self):
+        return False
+
+    def call_json(self, prompt, max_tokens=8192, required_keys=None):
+        raise NotImplementedError
+
+    # -- أدوات مشتركة -------------------------------------------------------
+    def _pace(self):
+        if self.pacer is not None:
+            self.pacer.wait()
+
+    def _succeeded(self):
+        if self.pacer is not None:
+            self.pacer.success()
+
+    def _fail(self, resp, size, head=None, body=None):
+        text = body if body is not None else _resp_text(resp)
+        status = getattr(resp, "status_code", None)
+        message = failure_message(self.name, self.model, resp, size, text, head=head)
+        log_failure(self.name, self.model, status, size, text,
+                    {"url": getattr(resp, "url", ""), "headers": rate_headers(resp)})
+        wait = retry_after(resp)
+        if status == 429 and self.pacer is not None:
+            self.pacer.penalize(wait)
+        cls = ProviderRateLimited if status == 429 else ProviderError
+        raise cls(message, provider=self.name, model=self.model, status=status,
+                  body=text, payload_bytes=size, retry_after=wait)
+
+    def _read_json(self, resp, size):
+        text = _resp_text(resp)
+        try:
+            return resp.json()
+        except Exception as exc:
+            self._fail(resp, size,
+                       head=f"{self.name}: رد المزوّد مش JSON صالح (HTTP "
+                            f"{getattr(resp, 'status_code', '?')}) — {exc}",
+                       body=text)
+
+    def _content(self, data, resp, size):
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            self._fail(resp, size,
+                       head=f"{self.name}: الرد مفيهوش choices[0].message.content "
+                            f"(HTTP {getattr(resp, 'status_code', '?')})")
+        return content or ""
+
+    def _post(self, url, headers, body, size):
+        """نداء واحد للشبكة — مشكلة الشبكة بتتحوّل لخطأ مفهوم مع السبب."""
+        try:
+            self._pace()
+            return requests.post(url, headers=headers, json=body, timeout=self.timeout)
+        except requests.RequestException as exc:
+            message = (f"{self.name}: تعذر الوصول للمزوّد ({type(exc).__name__}: "
+                       f"{str(exc)[:300]}) | الموديل: {self.model} | "
+                       f"حجم الطلب اللي بعتناه: {size} بايت")
+            log_failure(self.name, self.model, None, size, "",
+                        {"kind": "network", "error": str(exc), "url": url})
+            raise ProviderUnreachable(message, provider=self.name, model=self.model,
+                                      payload_bytes=size)
 
 
 class GeminiProvider(BaseProvider):
     name = "gemini"
+
     def __init__(self):
         self.api_key = os.getenv("GEMINI_API_KEY")
         self.model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
         self.timeout = int(os.getenv("GEMINI_TIMEOUT", "90"))
-        self.max_retries = 3
+        self.max_retries = 2
 
     def available(self):
         return bool(self.api_key)
 
     def call_json(self, prompt, max_tokens=8192, required_keys=None):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+               f"{self.model}:generateContent")
         headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
@@ -92,44 +452,51 @@ class GeminiProvider(BaseProvider):
                 "thinkingConfig": {"thinkingBudget": 0}
             }
         }
-        last_err = None
-        for attempt in range(1, self.max_retries + 1):
-            try:
-                r = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
-                if r.status_code == 400:
-                    payload["generationConfig"].pop("thinkingConfig", None)
-                    r = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
-                if r.status_code == 429 or r.status_code >= 500:
-                    wait = _retry_after_seconds(r, 2 ** attempt)
-                    last_err = f"HTTP {r.status_code}"
-                    time.sleep(wait)
-                    continue
-                if r.status_code >= 400:
-                    raise RuntimeError(explain_http("gemini", self.model, r.status_code))
-                data = r.json()
-                cand = data["candidates"][0]
-                if cand.get("finishReason") == "MAX_TOKENS" and max_tokens < 16384:
-                    return self.call_json(prompt, 16384, required_keys)
-                txt = cand["content"]["parts"][0]["text"]
-                parsed = json.loads(_clean_json(txt))
-                if required_keys:
-                    missing = [k for k in required_keys if k not in parsed]
-                    if missing:
-                        raise ValueError(f"Missing: {missing}")
-                return parsed
-            except Exception as e:
-                last_err = str(e)
-                if attempt < self.max_retries:
-                    time.sleep(1)
-        raise RuntimeError(f"Gemini failed: {last_err}")
+        size = payload_size(payload)
+        attempt = 0
+        while True:
+            attempt += 1
+            r = self._post(url, headers, payload, size)
+            if r.status_code == 400 and "thinkingConfig" in payload["generationConfig"]:
+                # بعض موديلات Gemini مش بتقبل thinkingConfig — بنشيله ونجرب تاني
+                payload["generationConfig"].pop("thinkingConfig", None)
+                size = payload_size(payload)
+                r = self._post(url, headers, payload, size)
+            if r.status_code >= 500 and attempt < self.max_retries:
+                time.sleep(min(MAX_WAIT, 2 ** attempt))
+                continue
+            if r.status_code >= 400:
+                self._fail(r, size)
+            break
+
+        data = self._read_json(r, size)
+        try:
+            cand = (data.get("candidates") or [])[0]
+        except IndexError:
+            self._fail(r, size, head="gemini: الرد مفيهوش candidates")
+        if cand.get("finishReason") == "MAX_TOKENS" and max_tokens < 16384:
+            return self.call_json(prompt, 16384, required_keys)
+        try:
+            txt = cand["content"]["parts"][0]["text"]
+        except (KeyError, IndexError, TypeError):
+            self._fail(r, size, head="gemini: الرد مفيهوش نص (يمكن اتحجب)")
+        parsed = parse_model_json(self.name, self.model, txt)
+        if required_keys:
+            missing = [k for k in required_keys if k not in parsed]
+            if missing:
+                raise ValueError(f"Missing: {missing}")
+        self._succeeded()
+        return parsed
 
 
 class GroqProvider(BaseProvider):
     name = "groq"
+
     def __init__(self):
         self.api_key = os.getenv("GROQ_API_KEY")
         # llama-3.3-70b-versatile لسه مكتوب في صفحات الدوكيومنتس لكنه مش في
         # /v1/models لمفتاح واليد (رجع 404). الافتراضي بقى من القايمة الحقيقية.
+        # ملاحظة مجانية: gpt-oss-120b على الخطة المجانية 8K TPM / 100 طلب يومي.
         self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.url = "https://api.groq.com/openai/v1/chat/completions"
         self.timeout = 60
@@ -152,26 +519,32 @@ class GroqProvider(BaseProvider):
             "max_tokens": max_tokens,
             "response_format": {"type": "json_object"}
         }
-        r = requests.post(self.url, headers=headers, json=body, timeout=self.timeout)
+        size = payload_size(body)
+        r = self._post(self.url, headers, body, size)
         if r.status_code >= 400:
-            raise RuntimeError(explain_http(self.name, self.model, r.status_code))
-        data = r.json()
-        txt = data["choices"][0]["message"]["content"]
-        parsed = json.loads(_clean_json(txt))
+            self._fail(r, size)
+        data = self._read_json(r, size)
+        txt = self._content(data, r, size)
+        parsed = parse_model_json(self.name, self.model, txt)
         if required_keys:
             missing = [k for k in required_keys if k not in parsed]
             if missing:
                 raise ValueError(f"Missing: {missing}")
+        self._succeeded()
         return parsed
 
 
 class OpenRouterProvider(BaseProvider):
     name = "openrouter"
+
     def __init__(self):
         self.api_key = os.getenv("OPENROUTER_API_KEY")
-        # google/gemini-2.0-flash-exp:free اتشال من OpenRouter (كان بيرجّع 404).
-        # openai/gpt-4o-mini متأكد إنه متاح على OpenRouter وقت كتابة السطر ده.
-        self.model = os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
+        # google/gemini-2.0-flash-exp:free اتشال من OpenRouter، و openai/gpt-4o-mini
+        # مدفوع — واليد طالب المشروع كله مجاني. الافتراضي بقى موديل :free متاح
+        # فعلاً في /api/v1/models وقت كتابة السطر ده (1M سياق، نص→نص).
+        # بدايل مجانية لو ده وقع: google/gemma-4-31b-it:free ،
+        # nvidia/nemotron-3-ultra-550b-a55b:free (شوف python check_models.py).
+        self.model = os.getenv("OPENROUTER_MODEL", "z-ai/glm-5.3:free")
         self.url = "https://openrouter.ai/api/v1/chat/completions"
         self.timeout = 90
 
@@ -194,21 +567,28 @@ class OpenRouterProvider(BaseProvider):
             "temperature": 0.3,
             "max_tokens": max_tokens
         }
-        r = requests.post(self.url, headers=headers, json=body, timeout=self.timeout)
+        size = payload_size(body)
+        r = self._post(self.url, headers, body, size)
         if r.status_code >= 400:
-            raise RuntimeError(explain_http(self.name, self.model, r.status_code))
-        data = r.json()
-        txt = data["choices"][0]["message"]["content"]
-        parsed = json.loads(_clean_json(txt))
+            self._fail(r, size)
+        data = self._read_json(r, size)
+        txt = self._content(data, r, size)
+        parsed = parse_model_json(self.name, self.model, txt)
         if required_keys:
             missing = [k for k in required_keys if k not in parsed]
             if missing:
                 raise ValueError(f"Missing: {missing}")
+        self._succeeded()
         return parsed
 
 
 class AIChain:
-    """يجرّب المزودين بالترتيب. لو أي واحد فشل → الثاني."""
+    """يجرّب المزوّدين بالترتيب. لو أي واحد فشل → الثاني.
+
+    ولو كلهم ردوا 429 (أو الشبكة وقعت مع كلهم) بنستنى ونعيد نفس النداء عدد
+    محدود من المرات — البحث مايفشلش من أول ضربة حصة.
+    """
+
     def __init__(self, order=None):
         if order is None:
             order = os.getenv("AI_CHAIN_ORDER", "gemini,groq,openrouter")
@@ -218,10 +598,21 @@ class AIChain:
             "groq": GroqProvider,
             "openrouter": OpenRouterProvider,
         }
+        try:
+            interval = float(os.getenv("AI_CALL_MIN_INTERVAL", DEFAULT_CALL_INTERVAL))
+        except (TypeError, ValueError):
+            interval = DEFAULT_CALL_INTERVAL
+        self._pacer = _Pacer(interval)
+        try:
+            self._rate_rounds = max(0, int(os.getenv("AI_RATE_LIMIT_ROUNDS",
+                                                     DEFAULT_RATE_ROUNDS)))
+        except (TypeError, ValueError):
+            self._rate_rounds = DEFAULT_RATE_ROUNDS
         self.providers = []
         for name in order_list:
             if name in registry:
                 p = registry[name]()
+                p.pacer = self._pacer
                 if p.available():
                     self.providers.append(p)
 
@@ -230,18 +621,38 @@ class AIChain:
 
     def call_json(self, prompt, max_tokens=8192, required_keys=None):
         if not self.providers:
-            raise RuntimeError("No AI providers configured. Add GEMINI_API_KEY, GROQ_API_KEY, or OPENROUTER_API_KEY to .env")
+            raise RuntimeError("No AI providers configured. Add GEMINI_API_KEY, "
+                               "GROQ_API_KEY, or OPENROUTER_API_KEY to .env")
+        rounds = getattr(self, "_rate_rounds", 0)
         errors = []
-        for p in self.providers:
-            try:
-                return p.call_json(prompt, max_tokens, required_keys)
-            except Exception as e:
-                errors.append(f"{p.name}: {str(e)[:150]}")
-                continue
+        for round_no in range(rounds + 1):
+            errors = []
+            waiting = []
+            for p in self.providers:
+                try:
+                    return p.call_json(prompt, max_tokens, required_keys)
+                except ProviderError as e:
+                    errors.append(f"{p.name}: {e}")
+                    if e.rate_limited or e.unreachable:
+                        waiting.append(e)
+                except Exception as e:
+                    errors.append(f"{p.name}: {str(e)[:150]}")
+            # نعيد نفس النداء بس لو كل المزوّدين فشلوا بسبب مؤقت (429 / شبكة)
+            if len(waiting) != len(self.providers) or round_no >= rounds:
+                break
+            asked = [e.retry_after for e in waiting if e.retry_after]
+            backoff = min(MAX_WAIT, 20.0 * (2 ** round_no))
+            time.sleep(min(MAX_WAIT, max([backoff] + asked)))
         hint = ""
         for err in errors:
             hint = friendly_error(err) or hint
             if hint:
                 break
         head = hint or "كل مزوّدي الموديل فشلوا — جرّب تاني بعد شوية"
-        raise RuntimeError(head + " || " + " | ".join(errors))
+        detail = head + " || " + " | ".join(errors)
+        # كل المزوّدين ردوا 429/شبكة؟ ده مش فشل نهائي — البحث يستنى ويكمّل
+        if waiting and len(waiting) == len(self.providers):
+            asked = [e.retry_after for e in waiting if e.retry_after]
+            raise QuotaExhausted(detail, retry_after=max(asked) if asked else None,
+                                 providers=[p.name for p in self.providers])
+        raise RuntimeError(detail)

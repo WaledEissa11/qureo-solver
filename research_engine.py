@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from validators import validate_research, count_total_words
 from style_guard import find_ai_patterns, offending_sentences, apply_rewrites, summarise
 from text_fix import fix_paper_lists
+from ai_providers import QuotaExhausted
 from source_check import check_references, apa_shape_issues, dedupe
 import research_spec
 from config import BASE_DIR
@@ -76,7 +77,29 @@ class ResearchEngine:
     def _call(self, prompt, max_tokens=8192, required_keys=None):
         return self.chain.call_json(prompt, max_tokens, required_keys)
 
-    def generate_project(self, data, progress_cb=None):
+    def _checkpoint(self, checkpoint_cb, state, stage):
+        """بيحفظ آخر قسم خلص — البحث بيكمّل من هنا لما الحصة ترجع."""
+        state["stage"] = stage
+        if not checkpoint_cb:
+            return
+        try:
+            checkpoint_cb(state)
+        except RuntimeError:
+            raise  # إيقاف من الواجهة لازم يطلع فوق
+        except Exception:
+            pass
+
+    def generate_project(self, data, progress_cb=None, checkpoint_cb=None, resume=None):
+        """يولّد البحث. resume = حالة محفوظة من محاولة سابقة، بيكمّل منها."""
+        state = dict(resume or {})
+        try:
+            return self._generate_project(data, progress_cb, checkpoint_cb, state)
+        except QuotaExhausted as exc:
+            # الحالة بتروح مع الاستثناء عشان تتحفظ والبحث يكمّل بعدين
+            exc.state = state
+            raise
+
+    def _generate_project(self, data, progress_cb, checkpoint_cb, state):
         def emit(step, total, msg):
             if progress_cb:
                 try:
@@ -86,30 +109,44 @@ class ResearchEngine:
                 except Exception:
                     pass
 
-        title = (data.get("title") or "").strip()
-        if not title:
-            return {"error": "عنوان البحث مطلوب", "status": "failed"}
-        subject = data.get("subject", "اللغة العربية")
-        lang = data.get("output_language", "العربية")
-        mode = data.get("mode", "express")
-        color = data.get("theme_color", "أخضر زيتي / ذهبي")
-        raw_team = (data.get("team") or "").strip()
+        if state.get("title"):
+            # استكمال: كل المعطيات جايّة من الحالة المحفوظة مش من الفورم
+            title = state["title"]
+            subject = state.get("subject", "اللغة العربية")
+            lang = state.get("language", "العربية")
+            mode = state.get("mode", "express")
+            color = state.get("theme_color", "أخضر زيتي / ذهبي")
+            team = list(state.get("team") or [])
+            qs = list(state.get("questions") or [])
+            warnings = list(state.get("warnings") or [])
+        else:
+            title = (data.get("title") or "").strip()
+            if not title:
+                return {"error": "عنوان البحث مطلوب", "status": "failed"}
+            subject = data.get("subject", "اللغة العربية")
+            lang = data.get("output_language", "العربية")
+            mode = data.get("mode", "express")
+            color = data.get("theme_color", "أخضر زيتي / ذهبي")
+            raw_team = (data.get("team") or "").strip()
 
-        team = [n.strip() for n in re.split(r"[,\n،;]+", raw_team) if n.strip()]
-        if not team:
-            return {"error": "أدخل أسماء الفريق", "status": "failed"}
-        if len(team) > MAX_TEAM_HARD_CAP:
-            team = team[:MAX_TEAM_HARD_CAP]
+            team = [n.strip() for n in re.split(r"[,\n،;]+", raw_team) if n.strip()]
+            if not team:
+                return {"error": "أدخل أسماء الفريق", "status": "failed"}
+            if len(team) > MAX_TEAM_HARD_CAP:
+                team = team[:MAX_TEAM_HARD_CAP]
 
-        warnings = []
-        team_note = team_size_warning(team)
-        if team_note:
-            warnings.append(team_note)
+            warnings = []
+            team_note = team_size_warning(team)
+            if team_note:
+                warnings.append(team_note)
 
-        qs = [q.strip() for q in (data.get("sub_questions") or "").splitlines() if q.strip()]
-        while len(qs) < len(team):
-            qs.append(f"محور فرعي {len(qs)+1}: دراسة تحليلية حول {title}")
-        qs = qs[:len(team)]
+            qs = [q.strip() for q in (data.get("sub_questions") or "").splitlines() if q.strip()]
+            while len(qs) < len(team):
+                qs.append(f"محور فرعي {len(qs)+1}: دراسة تحليلية حول {title}")
+            qs = qs[:len(team)]
+            state.update({"title": title, "subject": subject, "language": lang,
+                          "mode": mode, "theme_color": color, "team": team,
+                          "questions": qs, "warnings": warnings})
 
         total_steps = 1 + len(team) + MAX_EXPAND_ROUNDS
         cur = 0
@@ -151,21 +188,32 @@ class ResearchEngine:
 "references":["مرجع 1 موثق كاملاً","مرجع 2 موثق كاملاً","مرجع 3 موثق كاملاً","مرجع 4 موثق كاملاً","مرجع 5 موثق كاملاً"],
 "slides":[{{"slide_title":"شريحة 1","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 2","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 3","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 4","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 5","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 6","bullets":["نقطة","نقطة","نقطة"]}}]}}"""
 
-        master = self._call(
-            master_prompt, 8192,
-            ["cover", "introduction", "conclusion", "practical_application",
-             "references", "ai_disclosure", "slides"]
-        )
-        cur += 1
-        emit(cur, total_steps, "تم الهيكل العام + التطبيق العملي. بدء الأبحاث الفردية...")
+        master = state.get("master")
+        if not master:
+            master = self._call(
+                master_prompt, 8192,
+                ["cover", "introduction", "conclusion", "practical_application",
+                 "references", "ai_disclosure", "slides"]
+            )
+            state["master"] = master
+            cur += 1
+            emit(cur, total_steps, "تم الهيكل العام + التطبيق العملي. بدء الأبحاث الفردية...")
+            self._checkpoint(checkpoint_cb, state, "master")
 
-        indiv = []
+        indiv = list(state.get("individual") or [])
+        if indiv:
+            cur += len(indiv)
+            emit(cur, total_steps, f"استكمال من آخر قسم محفوظ: {len(indiv)} بحث فردي جاهز.")
         for i, (student, q) in enumerate(zip(team, qs), 1):
+            if i <= len(indiv):
+                continue
             emit(cur, total_steps, f"({i}/{len(team)}) كتابة البحث الفردي: {student}")
             sec = self._generate_individual(title, subject, lang, student, q, i)
             indiv.append(sec)
             cur += 1
             emit(cur, total_steps, f"({i}/{len(team)}) اكتمل: {student} ({sec.get('word_count', 0)} كلمة)")
+            state["individual"] = indiv
+            self._checkpoint(checkpoint_cb, state, f"individual:{i}")
             time.sleep(1)
 
         master["individual_research"] = indiv
@@ -186,7 +234,7 @@ class ResearchEngine:
                          for s in indiv],
         }
 
-        attempts = 0
+        attempts = MAX_EXPAND_ROUNDS if state.get("expand_done") else 0
         while attempts < MAX_EXPAND_ROUNDS:
             total_words = count_total_words(master)
             if total_words >= TARGET_TOTAL_MIN:
@@ -215,6 +263,8 @@ class ResearchEngine:
                         new_sec = self._expand_individual(title, subject, lang, sec)
                         if new_sec and self._count_sec_words(new_sec) > sw:
                             master["individual_research"][idx] = new_sec
+                    except QuotaExhausted:
+                        raise
                     except Exception:
                         pass
 
@@ -223,6 +273,8 @@ class ResearchEngine:
                 try:
                     txt = self._expand_text("المقدمة المشتركة", master.get("introduction", ""), 400)
                     if txt: master["introduction"] = txt
+                except QuotaExhausted:
+                    raise
                 except Exception: pass
 
             if concl_short:
@@ -230,6 +282,8 @@ class ResearchEngine:
                 try:
                     txt = self._expand_text("الخلاصة والنتائج والتوصيات", master.get("conclusion", ""), 400)
                     if txt: master["conclusion"] = txt
+                except QuotaExhausted:
+                    raise
                 except Exception: pass
 
             if prac_short:
@@ -237,6 +291,8 @@ class ResearchEngine:
                 try:
                     txt = self._expand_practical(title, subject, master.get("practical_application", ""))
                     if txt: master["practical_application"] = txt
+                except QuotaExhausted:
+                    raise
                 except Exception: pass
 
             cur += 1
@@ -245,6 +301,10 @@ class ResearchEngine:
             if count_total_words(master) <= before_total:
                 emit(cur, total_steps, "التوسيع ماضافش كلمات جديدة — وقفت محاولات التوسيع.")
                 break
+
+        if not state.get("expand_done"):
+            state["expand_done"] = True
+            self._checkpoint(checkpoint_cb, state, "expand")
 
         # ---- بوابة المصادر: أي مرجع مش بيتحقق منه بيتشال، ومفيش اختراع ----
         _check_sources = str(_spec_context().get("check_sources", "1")) != "0"
@@ -270,6 +330,8 @@ class ResearchEngine:
                     check = check_references(master["references"])
                     dropped_total += len(check["dropped"])
                     blocked_all += [b for b in (check.get("blocked") or []) if b not in blocked_all]
+            except QuotaExhausted:
+                raise
             except Exception as exc:
                 emit(cur, total_steps, f"تعذر إعادة توليد المراجع: {str(exc)[:80]}")
         if check["mode"] == "checked":
@@ -317,6 +379,8 @@ class ResearchEngine:
                     style_issues = find_ai_patterns(master)
                     emit(cur, total_steps,
                          f"باقي {len(style_issues)} نمط أسلوبي بعد إعادة الصياغة (العدد الحقيقي بعد الفحص).")
+            except QuotaExhausted:
+                raise
             except Exception as exc:
                 emit(cur, total_steps, f"تعذر إعادة الصياغة: {str(exc)[:80]}")
         master["style_check"] = {"remaining": len(style_issues), "kinds": summarise(style_issues)}

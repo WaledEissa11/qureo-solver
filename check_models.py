@@ -72,6 +72,15 @@ def looks_like_chat(model_id):
     return not any(hint in model_id.lower() for hint in NON_CHAT_HINTS)
 
 
+def is_free(model_id):
+    """موديلات OpenRouter المجانية بتيجي بنهاية ":free".
+
+    مجانية Gemini و Groq بتتحدد بالخطة (Free tier) مش بالاسم — بتتشاف من هيدرز
+    الحصة اللي المزوّد بيرجعها، وبتتسجّل في logs/ai_errors.log عند أي 429.
+    """
+    return str(model_id).endswith(":free")
+
+
 def main():
     found_any = False
     for provider, cfg in PROVIDERS.items():
@@ -88,8 +97,17 @@ def main():
             continue
         print(f"  الموديلات المتاحة لمفتاحك ({len(models)}):")
         for model_id in models:
-            print(f"   - {model_id}" + ("" if looks_like_chat(model_id) else "  (مش للكتابة)"))
+            tag = "" if looks_like_chat(model_id) else "  (مش للكتابة)"
+            if is_free(model_id):
+                tag += "  (مجاني)"
+            print(f"   - {model_id}" + tag)
         chat = [m for m in models if looks_like_chat(m)]
+        free_chat = [m for m in chat if is_free(m)]
+        if provider == "openrouter" and free_chat:
+            print(f"  مجاني ومتاح للكتابة: {free_chat[:5]}")
+            print("  حدود المجاني على OpenRouter: 20 طلب/دقيقة و50/يوم لو مفيش رصيد "
+                  "(1000/يوم لو اشتريت 10$ مرة واحدة) — راجع "
+                  "openrouter.ai/docs/api-reference/limits")
         if current not in models and current != "(الافتراضي في الكود)":
             print(f"  ⚠ الموديل المكتوب في .env مش في القايمة — المتاح للكتابة: {chat[:3]}")
         elif chat:

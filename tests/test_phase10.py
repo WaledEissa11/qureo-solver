@@ -1,0 +1,228 @@
+"""tests/test_phase10.py — الحصة المجانية مش بتفشّل البحث: بيتحفظ ويكمّل لوحده.
+
+اللي بيتقاس:
+- المحرك بيرمي QuotaExhausted ومعاه الحالة اللي خلصت (الهيكل + الأقسام).
+- الاستكمال من الحالة المحفوظة مابيعيدش كتابة الأقسام اللي خلصت.
+- الـworker بيحوّل 429 إلى حالة «مستنية الحصة» + رجوع تلقائي، مش «فشل».
+- الانتظار بيكبر تدريجياً وبيحترم Retry-After، ومحدود بسقف.
+- السلسلة بترمي QuotaExhausted لما كل المزوّدين يردوا 429.
+"""
+import json
+import threading
+import time
+import unittest
+from unittest import mock
+
+import ai_providers
+import research_engine
+import task_manager as tm
+import tests.test_acceptance as acc
+
+DATA = {
+    "title": "أثر التحول الرقمي على اللغة العربية",
+    "subject": "اللغة العربية",
+    "team": ", ".join(acc.TEAM4),
+    "mode": "express",
+    "output_language": "العربية",
+}
+
+
+class _QuotaChain:
+    """بينجح عادي، وبيرمي QuotaExhausted في النداء رقم fail_at بالظبط."""
+
+    def __init__(self, stub, fail_at):
+        self.stub = stub
+        self.fail_at = fail_at
+        self.calls = 0
+        self.prompts = []
+
+    def call_json(self, prompt, max_tokens=8192, required_keys=None):
+        self.calls += 1
+        if self.calls == self.fail_at:
+            raise ai_providers.QuotaExhausted(
+                "groq: الحصة خلصت (HTTP 429)", retry_after=42, providers=["groq"])
+        self.prompts.append(prompt)
+        return self.stub.call_json(prompt, max_tokens, required_keys)
+
+
+class TestEngineParksAndResumes(acc.TempDB):
+    def _engine(self, chain):
+        engine = research_engine.ResearchEngine()
+        engine.chain = chain
+        return engine
+
+    def test_quota_exhaustion_raises_with_the_saved_state(self):
+        stub = acc.StubModel()
+        chain = _QuotaChain(stub, fail_at=3)  # 1 = الهيكل، 2 = أول طالب، 3 = تاني طالب
+        with self.assertRaises(ai_providers.QuotaExhausted) as ctx:
+            self._engine(chain).generate_project(DATA)
+        state = ctx.exception.state
+        self.assertIsNotNone(state)
+        self.assertIn("master", state)
+        self.assertEqual(len(state.get("individual") or []), 1)
+        self.assertEqual(state.get("stage"), "individual:1")
+        self.assertEqual(ctx.exception.retry_after, 42)
+
+    def test_resume_does_not_rewrite_sections_that_already_finished(self):
+        stub = acc.StubModel()
+        chain = _QuotaChain(stub, fail_at=3)
+        with self.assertRaises(ai_providers.QuotaExhausted) as ctx:
+            self._engine(chain).generate_project(DATA)
+        saved = ctx.exception.state
+
+        fresh = acc.StubModel()
+        result = self._engine(fresh).generate_project(DATA, resume=saved)
+        self.assertEqual(len(result["individual_research"]), len(acc.TEAM4))
+        written = [p for p in fresh.prompts if "اكتب البحث الفردي للطالب رقم" in p]
+        self.assertEqual(len(written), len(acc.TEAM4) - 1)
+        names = [s["student_name"] for s in result["individual_research"]]
+        self.assertEqual(names, list(acc.TEAM4))
+
+    def test_resume_keeps_the_original_inputs(self):
+        stub = acc.StubModel()
+        chain = _QuotaChain(stub, fail_at=2)
+        with self.assertRaises(ai_providers.QuotaExhausted) as ctx:
+            self._engine(chain).generate_project(DATA)
+        saved = ctx.exception.state
+        self.assertEqual(saved["title"], DATA["title"])
+        self.assertEqual(saved["team"], list(acc.TEAM4))
+        # معطيات فاضية في الفورم بعد الاستكمال: الحالة هي المرجع
+        result = self._engine(acc.StubModel()).generate_project({}, resume=saved)
+        self.assertEqual(result["title"], DATA["title"])
+        self.assertEqual(len(result["individual_research"]), len(acc.TEAM4))
+
+    def test_quota_error_is_not_swallowed_by_the_expansion_fallback(self):
+        """التوسيع بيعمل try/except عشان مايكسرش البحث — لكن مش لـ429."""
+        stub = acc.StubModel(short_individual=True)
+        chain = _QuotaChain(stub, fail_at=6)  # بعد الأربع أقسام، جوّه التوسيع
+        with self.assertRaises(ai_providers.QuotaExhausted):
+            self._engine(chain).generate_project(DATA)
+
+
+class TestWorkerParksInsteadOfFailing(acc.TempDB):
+    def _task(self):
+        task_id = tm.create_task({"task_type": "research", "title": DATA["title"],
+                                  "team": DATA["team"], "mode": "express"})
+        tm.update_task(task_id, status="running")
+        return task_id
+
+    def test_429_saves_the_checkpoint_and_schedules_a_resume(self):
+        task_id = self._task()
+        state = {"title": DATA["title"], "team": list(acc.TEAM4),
+                 "individual": [{"student_name": "وليد عيسى"}]}
+        boom = ai_providers.QuotaExhausted("429 عند كل المزوّدين", retry_after=30,
+                                           providers=["groq"], state=state)
+        with mock.patch.object(research_engine.ResearchEngine, "generate_project",
+                               side_effect=boom):
+            with mock.patch.object(tm, "_schedule_resume") as sched:
+                tm._ai_worker(task_id, threading.Event())
+        task = tm.get_task(task_id)
+        self.assertEqual(task["status"], "interrupted")
+        self.assertNotEqual(task["status"], "failed")
+        saved = json.loads(task["checkpoint_data"])
+        self.assertEqual(saved["state"], state)
+        self.assertGreater(saved["retry_at"], time.time())
+        self.assertEqual(saved["resume_attempts"], 1)
+        sched.assert_called_once()
+        logs = [row["message"] for row in tm.get_task_logs(task_id)]
+        self.assertTrue(any("هيكمّل لوحده" in line for line in logs), logs)
+
+    def test_auto_resume_finishes_the_task(self):
+        task_id = self._task()
+        state = {"title": DATA["title"], "team": list(acc.TEAM4), "individual": []}
+        tm.save_checkpoint(task_id, checkpoint=1,
+                           data={"task_type": "research",
+                                 "original_data": {"task_type": "research"},
+                                 "state": state, "resume_attempts": 1})
+        tm.update_task(task_id, status="interrupted", error="مستنية الحصة")
+        result = {"title": DATA["title"], "individual_research": [], "word_count_estimate": 0}
+        with mock.patch.object(research_engine.ResearchEngine, "generate_project",
+                               return_value=result):
+            tm._auto_resume(task_id)
+            deadline = time.time() + 10
+            while time.time() < deadline:
+                if tm.get_task(task_id)["status"] in ("completed", "failed"):
+                    break
+                time.sleep(0.05)
+        self.assertEqual(tm.get_task(task_id)["status"], "completed")
+
+    def test_auto_resume_stops_after_the_attempt_cap(self):
+        task_id = self._task()
+        boom = ai_providers.QuotaExhausted("429", retry_after=5,
+                                           providers=["groq"], state={})
+        with mock.patch.object(research_engine.ResearchEngine, "generate_project",
+                               side_effect=boom):
+            with mock.patch.object(tm, "_schedule_resume") as sched:
+                tm._ai_worker(task_id, threading.Event())
+                tm.update_task(task_id, status="running")
+                # محاولة رقم MAX_AUTO_RESUMES+1: مفيش جدولة جديدة
+                tm.save_checkpoint(task_id, checkpoint=1,
+                                   data={"task_type": "research",
+                                         "original_data": {"task_type": "research"},
+                                         "state": {}, "resume_attempts": tm.MAX_AUTO_RESUMES})
+                tm._ai_worker(task_id, threading.Event())
+        self.assertEqual(tm.get_task(task_id)["status"], "interrupted")
+        self.assertEqual(sched.call_count, 1)
+        logs = [row["message"] for row in tm.get_task_logs(task_id)]
+        self.assertTrue(any("اضغط استئناف" in line for line in logs), logs)
+
+
+class TestQuotaWait(unittest.TestCase):
+    def test_wait_honours_retry_after_and_grows(self):
+        exc = ai_providers.QuotaExhausted("429", retry_after=30)
+        self.assertEqual(tm.quota_wait_seconds(exc, 0), 30)
+        self.assertEqual(tm.quota_wait_seconds(exc, 1), 60)
+        self.assertEqual(tm.quota_wait_seconds(exc, 3), 240)
+
+    def test_wait_is_capped(self):
+        exc = ai_providers.QuotaExhausted("429", retry_after=600)
+        self.assertLessEqual(tm.quota_wait_seconds(exc, 9), tm.QUOTA_WAIT_CAP)
+
+    def test_no_retry_after_falls_back_to_the_base(self):
+        exc = ai_providers.QuotaExhausted("429")
+        self.assertEqual(tm.quota_wait_seconds(exc, 0), tm.QUOTA_WAIT_BASE)
+
+
+class TestChainRaisesQuotaExhausted(unittest.TestCase):
+    def test_all_providers_limited_is_not_a_plain_failure(self):
+        class Limited(ai_providers.BaseProvider):
+            name = "limited"
+            def available(self): return True
+            def call_json(self, *a, **k):
+                raise ai_providers.ProviderRateLimited(
+                    "limited: HTTP 429", provider="limited", model="m",
+                    status=429, retry_after=9)
+
+        chain = ai_providers.AIChain.__new__(ai_providers.AIChain)
+        chain.providers = [Limited(), Limited()]
+        chain._rate_rounds = 0
+        with self.assertRaises(ai_providers.QuotaExhausted) as ctx:
+            chain.call_json("x")
+        self.assertEqual(ctx.exception.retry_after, 9)
+
+    def test_a_hard_error_is_still_a_plain_failure(self):
+        class Broken(ai_providers.BaseProvider):
+            name = "broken"
+            def available(self): return True
+            def call_json(self, *a, **k):
+                raise ai_providers.ProviderError("broken: HTTP 400", provider="broken",
+                                                 model="m", status=400)
+
+        class Limited(ai_providers.BaseProvider):
+            name = "limited"
+            def available(self): return True
+            def call_json(self, *a, **k):
+                raise ai_providers.ProviderRateLimited("limited: HTTP 429",
+                                                       provider="limited", model="m",
+                                                       status=429)
+
+        chain = ai_providers.AIChain.__new__(ai_providers.AIChain)
+        chain.providers = [Broken(), Limited()]
+        chain._rate_rounds = 0
+        with self.assertRaises(RuntimeError) as ctx:
+            chain.call_json("x")
+        self.assertNotIsInstance(ctx.exception, ai_providers.QuotaExhausted)
+
+
+if __name__ == "__main__":
+    unittest.main()

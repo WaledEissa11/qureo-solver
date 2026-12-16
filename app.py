@@ -385,6 +385,7 @@ def e500(error):
 if __name__ == "__main__":
     init_db()
     tm.recover_interrupted_tasks()
+    tm.schedule_pending_resumes()
     print("=" * 40)
     print("BAHTHLAB by:waled")
     print(f"LOCAL SERVER: http://{HOST}:{PORT}")
