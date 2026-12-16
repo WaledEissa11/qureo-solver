@@ -18,6 +18,24 @@ ERROR_HINTS = (
 )
 
 
+def explain_http(provider, model, status):
+    """رسالة عربية بتقول المزوّد والموديل وكود الحالة — عشان 404 ما تبقاش لغز."""
+    if status in (401, 403):
+        return f"{provider}: المفتاح مرفوض (HTTP {status}) — راجع المفتاح في .env"
+    if status == 404:
+        return (f"{provider}: الموديل «{model}» مش موجود عند المزوّد (HTTP 404) — "
+                f"راجع اسم الموديل في .env أو اعرف المتاح بالأمر: python check_models.py")
+    if status == 429:
+        return f"{provider}: الحصة خلصت أو في ضغط (HTTP 429) — استنى شوية أو بدّل المفتاح"
+    return f"{provider}: HTTP {status} (الموديل «{model}» — {model_status_hint(status)})"
+
+
+def model_status_hint(status):
+    if 500 <= status:
+        return "خطأ عند المزوّد، جرّب تاني"
+    return "راجع الإعدادات"
+
+
 def friendly_error(message):
     """Translate a provider error into one Arabic line the student can act on."""
     low = str(message or "").lower()
@@ -86,7 +104,8 @@ class GeminiProvider(BaseProvider):
                     last_err = f"HTTP {r.status_code}"
                     time.sleep(wait)
                     continue
-                r.raise_for_status()
+                if r.status_code >= 400:
+                    raise RuntimeError(explain_http("gemini", self.model, r.status_code))
                 data = r.json()
                 cand = data["candidates"][0]
                 if cand.get("finishReason") == "MAX_TOKENS" and max_tokens < 16384:
@@ -109,7 +128,9 @@ class GroqProvider(BaseProvider):
     name = "groq"
     def __init__(self):
         self.api_key = os.getenv("GROQ_API_KEY")
-        self.model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        # llama-3.3-70b-versatile لسه مكتوب في صفحات الدوكيومنتس لكنه مش في
+        # /v1/models لمفتاح واليد (رجع 404). الافتراضي بقى من القايمة الحقيقية.
+        self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.url = "https://api.groq.com/openai/v1/chat/completions"
         self.timeout = 60
 
@@ -132,7 +153,8 @@ class GroqProvider(BaseProvider):
             "response_format": {"type": "json_object"}
         }
         r = requests.post(self.url, headers=headers, json=body, timeout=self.timeout)
-        r.raise_for_status()
+        if r.status_code >= 400:
+            raise RuntimeError(explain_http(self.name, self.model, r.status_code))
         data = r.json()
         txt = data["choices"][0]["message"]["content"]
         parsed = json.loads(_clean_json(txt))
@@ -147,7 +169,9 @@ class OpenRouterProvider(BaseProvider):
     name = "openrouter"
     def __init__(self):
         self.api_key = os.getenv("OPENROUTER_API_KEY")
-        self.model = os.getenv("OPENROUTER_MODEL", "google/gemini-2.0-flash-exp:free")
+        # google/gemini-2.0-flash-exp:free اتشال من OpenRouter (كان بيرجّع 404).
+        # openai/gpt-4o-mini متأكد إنه متاح على OpenRouter وقت كتابة السطر ده.
+        self.model = os.getenv("OPENROUTER_MODEL", "openai/gpt-4o-mini")
         self.url = "https://openrouter.ai/api/v1/chat/completions"
         self.timeout = 90
 
@@ -171,7 +195,8 @@ class OpenRouterProvider(BaseProvider):
             "max_tokens": max_tokens
         }
         r = requests.post(self.url, headers=headers, json=body, timeout=self.timeout)
-        r.raise_for_status()
+        if r.status_code >= 400:
+            raise RuntimeError(explain_http(self.name, self.model, r.status_code))
         data = r.json()
         txt = data["choices"][0]["message"]["content"]
         parsed = json.loads(_clean_json(txt))

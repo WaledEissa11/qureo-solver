@@ -3,6 +3,7 @@ import os, json, re, time, requests
 from dotenv import load_dotenv
 from validators import validate_research, count_total_words
 from style_guard import find_ai_patterns, offending_sentences, apply_rewrites, summarise
+from text_fix import fix_paper_lists
 from source_check import check_references, apa_shape_issues, dedupe
 import research_spec
 from config import BASE_DIR
@@ -324,6 +325,12 @@ class ResearchEngine:
 
         master["word_count_estimate"] = count_total_words(master)
         master["per_student_word_counts"] = [self._count_sec_words(s) for s in master.get("individual_research") or []]
+        # ---- تصليحات نصية حتمية قبل أي فحص أو تصدير ----
+        # عنوان القسم لازم يبقى عنوان البحث الكامل، مش سؤال تاني كتبه الموديل
+        for _sec in master.get("individual_research") or []:
+            _sec["heading"] = title
+        master["text_fix_changes"] = fix_paper_lists(master)
+
         spec_result = research_spec.check(master, ctx=_spec_context())
         master["spec_check"] = spec_result
         if spec_result["failed"]:

@@ -143,6 +143,7 @@ class StubModel:
         self.fail_on = fail_on
         self.short_individual = short_individual
         self.refs = refs
+        self.practical_list = False
         self.prompts = []
 
     # --- نصوص الاختبار ---
@@ -155,6 +156,12 @@ class StubModel:
         if self.inject_banned:
             text = "من الجدير بالذكر أن التعليم تغير. " + text
         return text
+
+    def _practical_with_broken_list(self):
+        """نفس الشكل اللي ظهر على جهاز واليد: ترقيم بيرجع لـ1 على جملة ختامية."""
+        return ("1. مسطرة\n2. خيط\n3. موبايل\n"
+                "1. كل الأدوات دي موجودة في البيت، مش هتشتري حاجة غالية\n"
+                + self._long("التطبيق العملي", 260))
 
     def _para(self, seed, n=180):
         return self._words_text(seed, n)
@@ -222,7 +229,9 @@ class StubModel:
             "word_budget": {"total": 3500},
             "presentation_plan": {"total_minutes": 15,
                                   "per_student_minutes": max(1, 15 // max(1, len(team)))},
-            "practical_application": self._long("التطبيق العملي", 320),
+            "practical_application": (self._practical_with_broken_list()
+                                      if self.practical_list
+                                      else self._long("التطبيق العملي", 320)),
             "conclusion": self._long("الخلاصة"),
             "references": self.refs or [
                 "مجمع اللغة العربية (2024). معجم المصطلحات. القاهرة. https://example.org/a",
