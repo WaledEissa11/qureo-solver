@@ -1,207 +1,110 @@
-"""style_guard.py — كشف الأنماط اللي بتخلي النص يبان آلي، وإعادة صياغة مستهدفة.
-
-مفيش أي اعتماد خارجي: تقسيم جمل، تكرار، عبارات جاهزة، نقاط في وسط النثر.
-"""
+"""Transparent editorial heuristics. These flag patterns, not AI authorship."""
 import re
+import unicodedata
 
-# عبارات جاهزة بقت بصمة للنص الآلي — بتتكشف وتتشال في إعادة الصياغة
-BANNED_PHRASES = (
-    "في ختام هذا البحث", "في ختام البحث", "من الجدير بالذكر", "لا يخفى على أحد",
-    "سنتناول في هذا البحث", "يتناول هذا البحث", "يهدف هذا البحث إلى",
-    "تجدر الإشارة إلى أن", "من نافلة القول", "في عصر التكنولوجيا", "في ظل التطور التكنولوجي المتسارع",
-    "لا شك أن", "مما لا شك فيه", "كما نعلم جميعا", "كما نعلم جميعاً", "على سبيل المثال لا الحصر",
-    "وهكذا نرى", "وفي النهاية يمكن القول", "خلاصة القول", "وعليه فإن",
-)
-
-SENTENCE_SPLIT = re.compile(r"(?<=[.!؟?؛])\s+|\n+")
-BULLET_IN_PROSE = re.compile(r"^\s*(?:[-•*]|\d+[.)])\s+")
-WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
+BANNED = ("من الجدير بالذكر", "لا شك أن", "لا يخفى على أحد", "تجدر الإشارة إلى أن",
+          "في ختام هذا البحث", "خلاصة القول", "مما لا شك فيه", "سنتناول في هذا البحث")
+TEXT_FIELDS = ("introduction", "conclusion", "practical_application")
 
 
-_DIAC = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED]")
-
-
-def _norm_with_map(text):
-    """Normalize whitespace/diacritics and keep a map back to original offsets."""
-    out, idx = [], []
-    for i, ch in enumerate(str(text or "")):
-        if _DIAC.match(ch) or ch == "\u0640":
-            continue
-        if ch.isspace():
-            if out and out[-1] == " ":
-                continue
-            out.append(" ")
-            idx.append(i)
-            continue
-        out.append(ch)
-        idx.append(i)
-    return "".join(out), idx
-
-
-def locate(text, needle):
-    """Find needle in text ignoring spacing and Arabic diacritics."""
-    hay, idx = _norm_with_map(text)
-    needle_norm, _ = _norm_with_map(needle)
-    if not needle_norm or not hay:
-        return None
-    pos = hay.find(needle_norm)
-    if pos < 0:
-        return None
-    return idx[pos], idx[pos + len(needle_norm) - 1] + 1
-
-
-def replace_once(text, old, new):
-    """Replace one occurrence, tolerating different spacing/diacritics."""
-    span = locate(text, old)
-    if span is None:
-        return text, False
-    start, end = span
-    return text[:start] + str(new) + text[end:], True
-
-
-def split_sentences(text):
-    parts = [p.strip() for p in SENTENCE_SPLIT.split(str(text or ""))]
-    return [p for p in parts if p]
-
-
-def _norm(s):
-    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", str(s or ""))).strip().lower()
-
-
-def _opener(sentence, words=2):
-    toks = WORD.findall(sentence)
-    return " ".join(toks[:words])
-
-
-def _tokens(s):
-    return set(WORD.findall(_norm(s)))
-
-
-def _jaccard(a, b):
-    if not a or not b:
-        return 0.0
-    return len(a & b) / float(len(a | b))
-
-
-PROSE_FIELDS = ("introduction", "conclusion", "practical_application")
-
-
-def iter_prose(data):
-    """Yield (label, text) for every prose block in a generated project."""
-    for field in PROSE_FIELDS:
-        text = data.get(field) or ""
-        if text.strip():
-            yield field, text
-    for i, sec in enumerate(data.get("individual_research") or [], 1):
-        for j, para in enumerate(sec.get("paragraphs") or [], 1):
-            if str(para).strip():
-                yield f"individual_research[{i}].paragraphs[{j}]", para
+def _texts(data):
+    if isinstance(data, str):
+        return [data]
+    if isinstance(data, dict):
+        out = [str(data.get(k) or "") for k in TEXT_FIELDS]
+        for sec in data.get("individual_research") or []:
+            if isinstance(sec, dict):
+                out.extend(str(x) for x in (sec.get("paragraphs") or []))
+                out.extend(str(x) for x in (sec.get("key_points") or []))
+        return out
+    return []
 
 
 def find_ai_patterns(data):
-    """Return a list of {where, kind, detail} for AI-shaped writing."""
     issues = []
-    all_sentences = []
-    for where, text in iter_prose(data):
-        for sent in split_sentences(text):
-            all_sentences.append((where, sent))
-        for line in str(text).splitlines():
-            if BULLET_IN_PROSE.match(line):
-                issues.append({"where": where, "kind": "bullet_in_prose",
-                               "detail": line.strip()[:80]})
-                break
-
-    lowered = [(w, s, s.casefold()) for w, s in all_sentences]
-    for phrase in BANNED_PHRASES:
-        for where, sent, low in lowered:
-            if phrase in low:
-                issues.append({"where": where, "kind": "banned_phrase", "detail": phrase})
-                break
-
-    openers = {}
-    for where, sent in all_sentences:
-        key = _opener(sent)
-        if len(key.split()) < 2:
-            continue
-        openers.setdefault(key, []).append((where, sent))
-    for key, hits in openers.items():
-        if len(hits) > 1:
-            issues.append({"where": hits[0][0], "kind": "repeated_opener",
-                           "detail": f"{key} ({len(hits)}x)"})
-
-    seen = []
-    for where, sent in all_sentences:
-        toks = _tokens(sent)
-        if len(toks) < 4:
-            continue
-        for prev_toks, prev_where, prev_sent in seen:
-            if _jaccard(toks, prev_toks) >= 0.8:
-                issues.append({"where": where, "kind": "duplicate_sentence",
-                               "detail": sent[:70]})
-                break
-        seen.append((toks, where, sent))
-
+    for text in _texts(data):
+        for phrase in BANNED:
+            if phrase in text:
+                issues.append({"kind": "banned_phrase", "phrase": phrase, "text": text})
+        if re.search(r"(?:^|\n)\s*[-*•]\s+", text):
+            issues.append({"kind": "bullet_in_prose", "text": text})
+        sentences = [s.strip() for s in re.split(r"(?<=[.!؟])\s+", text) if s.strip()]
+        openers = {}
+        for sentence in sentences:
+            words = sentence.split()
+            if len(words) >= 3:
+                opener = " ".join(words[:2])
+                openers.setdefault(opener, []).append(sentence)
+        for opener, matches in openers.items():
+            if len(matches) > 1:
+                for sentence in matches[1:]:
+                    issues.append({"kind": "repeated_opener", "opener": opener, "sentence": sentence, "text": text})
     return issues
 
 
-def offending_sentences(data, issues, limit=12):
-    """The sentences an editor should rewrite, de-duplicated."""
-    wanted = [i["detail"] for i in issues
-              if i["kind"] in ("banned_phrase", "duplicate_sentence", "bullet_in_prose")]
-    # openers reused across the paper: keep the first, rewrite the copies
-    repeated_openers = {}
-    for where, text in iter_prose(data):
-        for sent in split_sentences(text):
-            key = _opener(sent)
-            if len(key.split()) >= 2:
-                repeated_openers.setdefault(key, []).append(sent)
-    stale = set()
-    for key, sents in repeated_openers.items():
-        for sent in sents[1:]:
-            stale.add(sent)
+def offending_sentences(data, issues):
+    return list(dict.fromkeys(i.get("sentence") or i.get("phrase") for i in issues
+                              if i.get("sentence") or i.get("phrase")))
 
-    out = []
-    for where, text in iter_prose(data):
-        for sent in split_sentences(text):
-            low = sent.casefold()
-            if (any(p in low for p in BANNED_PHRASES)
-                    or sent in stale
-                    or any(w and w in sent for w in wanted)):
-                if sent not in out:
-                    out.append(sent)
-    return out[:limit]
+
+def _norm(value):
+    value = unicodedata.normalize("NFKC", str(value or ""))
+    value = "".join(ch for ch in value if unicodedata.category(ch) != "Mn")
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _replace_normalized(text, old, new):
+    if old in text:
+        return text.replace(old, new)
+    # Build a normalized-character map so spacing/diacritic variants can be
+    # replaced without changing unrelated surrounding text.
+    norm_chars, spans = [], []
+    for index, char in enumerate(text):
+        folded = unicodedata.normalize("NFKC", char)
+        folded = "".join(c for c in folded if unicodedata.category(c) != "Mn")
+        for c in folded:
+            if c.isspace():
+                if norm_chars and norm_chars[-1] != " ":
+                    norm_chars.append(" "); spans.append((index, index + 1))
+            else:
+                norm_chars.append(c); spans.append((index, index + 1))
+    haystack = "".join(norm_chars).strip()
+    needle = _norm(old)
+    pos = haystack.find(needle)
+    if pos < 0 or not needle:
+        return text
+    begin = spans[pos][0]
+    finish = spans[pos + len(needle) - 1][1]
+    return text[:begin] + new + text[finish:]
+
+
+def _rewrite(value, mapping, count):
+    if isinstance(value, str):
+        for old, new in mapping.items():
+            updated = _replace_normalized(value, str(old), str(new))
+            if updated != value:
+                count[0] += 1
+                value = updated
+        return value
+    if isinstance(value, list):
+        return [_rewrite(v, mapping, count) for v in value]
+    if isinstance(value, dict):
+        return {k: _rewrite(v, mapping, count) for k, v in value.items()}
+    return value
 
 
 def apply_rewrites(data, mapping):
-    """Put rewritten sentences back where they came from."""
-    if not mapping:
+    if not isinstance(data, dict) or not isinstance(mapping, dict):
         return 0
-    changed = 0
-    for field in PROSE_FIELDS:
-        text = data.get(field)
-        if not text:
-            continue
-        new_text = str(text)
-        for old, new in mapping.items():
-            if old and new:
-                new_text, did = replace_once(new_text, old, new)
-                changed += 1 if did else 0
-        data[field] = new_text
-    for sec in data.get("individual_research") or []:
-        paras = sec.get("paragraphs") or []
-        for idx, para in enumerate(paras):
-            new_para = str(para)
-            for old, new in mapping.items():
-                if old and new:
-                    new_para, did = replace_once(new_para, old, new)
-                    changed += 1 if did else 0
-            paras[idx] = new_para
-        sec["paragraphs"] = paras
-    return changed
+    count = [0]
+    updated = _rewrite(data, mapping, count)
+    data.clear(); data.update(updated)
+    return count[0]
 
 
 def summarise(issues):
-    kinds = {}
-    for issue in issues:
-        kinds[issue["kind"]] = kinds.get(issue["kind"], 0) + 1
-    return kinds
+    counts = {}
+    for issue in issues or []:
+        kind = issue.get("kind", "other")
+        counts[kind] = counts.get(kind, 0) + 1
+    return counts

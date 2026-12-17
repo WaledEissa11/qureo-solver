@@ -1,7 +1,6 @@
 """source_check.py — التحقق من المراجع قبل عرض البحث.
 
-كل مرجع بيتفحص: لو فيه DOI بيتحل عن طريق doi.org، ولو فيه رابط بيتفتح فعلاً.
-المرجع اللي مش بيتحقق منه بيتشال — مش بيتخترع بداله حاجة.
+يفحص قابلية الوصول إلى URL/DOI فقط. نجاح HTTP لا يثبت أن محتوى المصدر يدعم الادعاء.
 """
 import re
 from concurrent.futures import ThreadPoolExecutor
@@ -49,15 +48,20 @@ def check_one(ref, timeout=TIMEOUT):
             status = "blocked"
         else:
             status = "unverified"
-        return {"ref": ref, "status": status,
-                "http": code, "final_url": getattr(resp, "url", url)}
+        return {"ref": ref, "status": status, "http": code,
+                "final_url": getattr(resp, "url", url),
+                "content_verified": False, "verification_scope": "url_reachability_only"}
     except requests.RequestException as exc:
         return {"ref": ref, "status": "error", "reason": str(exc)[:140]}
 
 
-def check_references(refs, timeout=TIMEOUT, max_workers=4):
+def check_references(refs, timeout=TIMEOUT, max_workers=4, enabled=True):
     """Check every reference in parallel. Never raises."""
     refs = [str(r).strip() for r in (refs or []) if str(r).strip()]
+    if not enabled:
+        return {"mode": "off", "verified": [], "no_locator": refs, "dropped": [],
+                "errored": [], "blocked": [], "details": [], "errors": 0,
+                "content_verified": 0}
     if not refs:
         return {"mode": "empty", "verified": [], "no_locator": [], "dropped": [],
                 "errored": [], "blocked": [], "details": [], "errors": 0}

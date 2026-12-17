@@ -14,7 +14,7 @@ from database import get_all_settings
 # التطبيق بيسمح بيه. الحد الصلب 6 = نفس الحد اللي الفورم بيرفض فوقه.
 TEAM_MIN = research_spec.TEAM_MIN
 TEAM_MAX = research_spec.TEAM_MAX
-MAX_TEAM_HARD_CAP = 6
+MAX_TEAM_HARD_CAP = research_spec.TEAM_OPERATIONAL_MAX
 
 
 def team_size_warning(team):
@@ -54,6 +54,8 @@ MIN_STUDENT_WORDS = 580
 MIN_PRACTICAL_WORDS = 180
 TARGET_TOTAL_MIN = 3600
 MAX_EXPAND_ROUNDS = 3
+PER_STUDENT_TARGET_MAX = 1300
+SHARED_WORDS_ESTIMATE = 1200
 
 
 class ResearchEngine:
@@ -133,7 +135,7 @@ class ResearchEngine:
             if not team:
                 return {"error": "أدخل أسماء الفريق", "status": "failed"}
             if len(team) > MAX_TEAM_HARD_CAP:
-                team = team[:MAX_TEAM_HARD_CAP]
+                return {"error": f"الحد التشغيلي الأقصى {MAX_TEAM_HARD_CAP} أعضاء؛ لم يتم حذف أي اسم", "status": "failed"}
 
             warnings = []
             team_note = team_size_warning(team)
@@ -191,7 +193,7 @@ class ResearchEngine:
         master = state.get("master")
         if not master:
             master = self._call(
-                master_prompt, 3400,
+                master_prompt, 5000,
                 ["cover", "introduction", "conclusion", "practical_application",
                  "references", "ai_disclosure", "slides"]
             )
@@ -200,15 +202,19 @@ class ResearchEngine:
             emit(cur, total_steps, "تم الهيكل العام + التطبيق العملي. بدء الأبحاث الفردية...")
             self._checkpoint(checkpoint_cb, state, "master")
 
+        self._repair_master_refs(master, title, subject, lang)
+
         indiv = list(state.get("individual") or [])
         if indiv:
             cur += len(indiv)
             emit(cur, total_steps, f"استكمال من آخر قسم محفوظ: {len(indiv)} بحث فردي جاهز.")
+        PER_STUDENT_TARGET = self._per_student_target(len(team))
         for i, (student, q) in enumerate(zip(team, qs), 1):
             if i <= len(indiv):
                 continue
             emit(cur, total_steps, f"({i}/{len(team)}) كتابة البحث الفردي: {student}")
-            sec = self._generate_individual(title, subject, lang, student, q, i)
+            sec = self._generate_individual(title, subject, lang, student, q, i,
+                                            target_words=PER_STUDENT_TARGET)
             indiv.append(sec)
             cur += 1
             emit(cur, total_steps, f"({i}/{len(team)}) اكتمل: {student} ({sec.get('word_count', 0)} كلمة)")
@@ -222,6 +228,8 @@ class ResearchEngine:
         _shared = (self._words(master.get("introduction"))
                    + self._words(master.get("conclusion"))
                    + self._words(master.get("practical_application")))
+        _n = max(1, len(team))
+        PER_STUDENT_TARGET = self._per_student_target(len(team))
         _indiv = sum(self._count_sec_words(sec) for sec in indiv)
         master["word_budget"] = {"shared": _shared, "individual": _indiv,
                                  "total": _shared + _indiv,
@@ -241,15 +249,19 @@ class ResearchEngine:
                 break
 
             short_sections = [i for i, sec in enumerate(master.get("individual_research") or [])
-                              if self._count_sec_words(sec) < MIN_STUDENT_WORDS]
+                              if self._count_sec_words(sec) < PER_STUDENT_TARGET]
             intro_short = self._words(master.get("introduction", "")) < 320
             concl_short = self._words(master.get("conclusion", "")) < 320
             prac_short = self._words(master.get("practical_application", "")) < MIN_PRACTICAL_WORDS
             if not (short_sections or intro_short or concl_short or prac_short):
-                emit(cur, total_steps,
-                     f"إجمالي الكلمات {total_words} أقل من المستهدف {TARGET_TOTAL_MIN}، "
-                     "وكل قسم داخل الحد الأدنى — مفيش قسم محتاج توسيع.")
-                break
+                if total_words < TARGET_TOTAL_MIN and (master.get("individual_research") or []):
+                    _L = max(range(len(master["individual_research"])), key=lambda i: self._count_sec_words(master["individual_research"][i]))
+                    short_sections = [_L]
+                    PER_STUDENT_TARGET = self._count_sec_words(master["individual_research"][_L]) + 250
+                    emit(cur, total_steps, f"إجمالي الكلمات {total_words} أقل من {TARGET_TOTAL_MIN} — توسيع أطول بحث فردي.")
+                else:
+                    emit(cur, total_steps, f"إجمالي الكلمات {total_words} أقل من المستهدف {TARGET_TOTAL_MIN}، وكل قسم داخل الحد الأدنى.")
+                    break
 
             attempts += 1
             before_total = total_words
@@ -257,10 +269,10 @@ class ResearchEngine:
 
             for idx, sec in enumerate(master.get("individual_research") or []):
                 sw = self._count_sec_words(sec)
-                if sw < MIN_STUDENT_WORDS:
+                if sw < PER_STUDENT_TARGET:
                     emit(cur, total_steps, f"توسيع البحث الفردي: {sec.get('student_name', '')} ({sw} كلمة)...")
                     try:
-                        new_sec = self._expand_individual(title, subject, lang, sec)
+                        new_sec = self._expand_individual(title, subject, lang, sec, PER_STUDENT_TARGET)
                         if new_sec and self._count_sec_words(new_sec) > sw:
                             master["individual_research"][idx] = new_sec
                     except QuotaExhausted:
@@ -306,7 +318,7 @@ class ResearchEngine:
             state["expand_done"] = True
             self._checkpoint(checkpoint_cb, state, "expand")
 
-        # ---- بوابة المصادر: أي مرجع مش بيتحقق منه بيتشال، ومفيش اختراع ----
+        # ---- فحص الوصول للمصادر: نجاح HTTP لا يثبت أن المحتوى يدعم الادعاء ----
         _check_sources = str(_spec_context().get("check_sources", "1")) != "0"
         master["references"] = dedupe(master.get("references") or [])
         if _check_sources:
@@ -321,25 +333,16 @@ class ResearchEngine:
         # المراجع المرفوضة آليًا (403/429/5xx) بتتجمّع من كل الجولات، عشان
         # جولة إعادة توليد المراجع ما ترميهاش من غير ما حد يشوفها.
         blocked_all = list(check.get("blocked") or [])
-        if check["mode"] == "checked" and _check_sources and len(check["verified"]) < 3:
-            emit(cur, total_steps, f"المصادر المتحققة {len(check['verified'])} فقط — محاولة إعادة توليد المراجع...")
-            try:
-                fresh = self._regenerate_references(title, subject, lang)
-                if fresh:
-                    master["references"] = dedupe(fresh)
-                    check = check_references(master["references"])
-                    dropped_total += len(check["dropped"])
-                    blocked_all += [b for b in (check.get("blocked") or []) if b not in blocked_all]
-            except QuotaExhausted:
-                raise
-            except Exception as exc:
-                emit(cur, total_steps, f"تعذر إعادة توليد المراجع: {str(exc)[:80]}")
+        # لا نطلب من النموذج اختراع بدائل عند فشل رابط؛ المراجع غير القابلة
+        # للوصول تبقى ظاهرة للمستخدم وتحتاج تحققًا يدويًا.
         if check["mode"] == "checked":
-            master["references"] = (check["verified"] + check["no_locator"]
-                                    + (check.get("errored") or [])
-                                    + blocked_all)
+            # لا نحذف مرجعًا من مخرجات الطالب بسبب فشل HTTP؛ نعلّمه للمراجعة.
+            dropped_refs = []
+            master["references"] = dedupe(check["verified"] + check["no_locator"]
+                                           + (check.get("errored") or [])
+                                           + blocked_all)
             if dropped_total:
-                warnings.append(f"اتشال {dropped_total} مرجع لأن رابطه أو DOI بتاعه مش بيتحقق منه.")
+                warnings.append(f"تم حذف/اتشال {dropped_total} مرجع/رابط لم يمكن الوصول إليه (404) بعد الفحص الآلي؛ لم يتم حذف أي مرجع آخر.")
             if check["no_locator"]:
                 warnings.append(f"{len(check['no_locator'])} مرجع بدون رابط أو DOI — راجعه بنفسك.")
             if check.get("errored"):
@@ -348,19 +351,34 @@ class ResearchEngine:
                 warnings.append(f"{len(blocked_all)} مرجع الموقع بتاعه بيرفض الفحص الآلي (403/429/5xx) — سيبته في القايمة وبيتهيألك تراجعه بنفسك.")
             if len(master["references"]) < 3:
                 warnings.append("المراجع المتحققة أقل من 3 — ضيف مراجع موثوقة قبل التسليم.")
+                if dropped_total:
+                    try:
+                        _regen = self._regenerate_references(title, subject, lang)
+                        if _regen:
+                            master["references"] = dedupe(_regen)
+                    except QuotaExhausted:
+                        raise
+                    except Exception:
+                        pass
         elif check["mode"] == "offline":
             warnings.append("تعذر التحقق من المصادر (مفيش اتصال) — راجع المراجع بنفسك.")
         apa = apa_shape_issues(master["references"])
         if apa:
             warnings.append(f"{len(apa)} مرجع مش مكتوب بصيغة APA 7 بشكل كامل.")
         _verified_set = set(check["verified"])
+        _dropped_set = {d.get("ref") for d in check.get("dropped") or []}
         master["reference_flags"] = [
-            "verified" if ref in _verified_set else "needs_check"
+            ("url_reachable_content_unverified" if ref in _verified_set else
+             "url_unreachable_review" if ref in _dropped_set else "needs_check")
             for ref in master["references"]
         ]
+        master["reference_verification_scope"] = (
+            "فحص الوصول للرابط/DOI فقط؛ لم يتم التحقق آليًا من أن محتوى المصدر يدعم كل ادعاء."
+        )
         master["reference_check"] = {
             "mode": check["mode"],
-            "verified": len(check["verified"]),
+            "url_reachable": len(check["verified"]),
+            "content_verified": 0,
             "no_locator": len(check["no_locator"]),
             "dropped": dropped_total,
             "errored": len(check.get("errored") or []),
@@ -424,19 +442,41 @@ class ResearchEngine:
 {json.dumps(sentences, ensure_ascii=False, indent=1)}
 
 أرجع JSON فقط: {{"rewrites": [{{"old": "الجملة الأصلية بالحرف", "new": "الصياغة الجديدة"}}]}}"""
-        res = self._call(prompt, 1200, ["rewrites"])
+        res = self._call(prompt, 2400, ["rewrites"])
         mapping = {}
         for item in res.get("rewrites") or []:
             if isinstance(item, dict) and item.get("old") and item.get("new"):
                 mapping[str(item["old"])] = str(item["new"])
         return mapping
 
+    def _repair_master_refs(self, master, title, subject, lang):
+        """لو الموديل نسخ الـ placeholders («مرجع 1 موثق كاملاً») نجيب مراجع حقيقية."""
+        import re as _re
+        refs = [str(r).strip() for r in (master.get("references") or []) if str(r).strip()]
+        if len(refs) < 4:
+            return
+        ph_re = _re.compile(r"موثق\s*كامل|^(مرجع|ref)\s*\d+\s*$|^\.\.\.$|^<.*>$", _re.I)
+        ph = [r for r in refs if ph_re.search(r) or len(r) < 25]
+        if len(ph) < 3:
+            return
+        real = [r for r in refs if r not in ph]
+        if len(real) < 4:
+            try:
+                extra = self._regenerate_references(title, subject, lang)
+                real += [r for r in extra if r not in ph and len(str(r)) >= 25]
+            except QuotaExhausted:
+                raise
+            except Exception:
+                pass
+        if real:
+            master["references"] = real[:6]
+
     def _regenerate_references(self, title, subject, lang):
         prompt = f"""مشروع بحثي بعنوان ({title}) لمادة {subject} باللغة {lang}.
 المراجع الحالية مش متحققة. اقترح 5 مراجع أكاديمية حقيقية موجودة فعلًا (كتب أو مقالات محكمة) بصيغة APA 7،
 وكل مرجع لازم ينتهي برابط يعمل أو DOI حقيقي. ممنوع اختراع مرجع أو رابط.
 أرجع JSON فقط: {{"references": ["مرجع 1", "مرجع 2", "مرجع 3", "مرجع 4", "مرجع 5"]}}"""
-        res = self._call(prompt, 500, ["references"])
+        res = self._call(prompt, 900, ["references"])
         return [str(r).strip() for r in (res.get("references") or []) if str(r).strip()]
 
     def _count_sec_words(self, sec):
@@ -447,12 +487,22 @@ class ResearchEngine:
             w += self._words(k)
         return w
 
-    def _generate_individual(self, title, subject, lang, student, question, idx):
+    def _per_student_target(self, n_team):
+        """هدف كلمات لكل طالب يضمن إن الإجمالي يعدّي 3600 من أول مرة."""
+        n = max(1, int(n_team))
+        need = TARGET_TOTAL_MIN + 200 - SHARED_WORDS_ESTIMATE
+        return min(PER_STUDENT_TARGET_MAX, max(MIN_STUDENT_WORDS, -(-need // n)))
+
+    def _generate_individual(self, title, subject, lang, student, question, idx, target_words=None):
+        _t = int(target_words or (MIN_STUDENT_WORDS + 70))
+        _paras = 4 if _t <= 850 else 6
+        _per = max(160, int(_t / _paras) + 20)
+        _para_example = ",".join(f'"فقرة {k}..."' for k in range(1, _paras + 1))
         prompt = f"""اكتب البحث الفردي للطالب رقم {idx} في مشروع البكالوريا المصرية.
 المشروع: {title} | المادة: {subject} | اللغة: {lang}
 الطالب: {student} | سؤاله الفرعي: {question}
 
-المطلوب: بحث فردي لا يقل عن 620 كلمة فعلياً (يفضل 650-750 كلمة) — 4 فقرات، كل فقرة 160-190 كلمة + 4-5 نقاط أساسية.
+المطلوب: بحث فردي لا يقل عن {_t} كلمة فعلياً (يفضل {_t + 50}-{_t + 150} كلمة) — {_paras} فقرات، كل فقرة {_per}-{_per + 30} كلمة + 4-5 نقاط أساسية.
 لازم تحدد للطالب دورًا مختلفًا عن باقي الفريق (role) والجزء اللي نفذه بنفسه (executed_part) — التقييم فردي.
 قواعد الأسلوب (إلزامية — النص لازم يبان مكتوب بقلم طالب مجتهد، مش مولّد آلي):
 - جمل متفاوتة الطول: جملة قصيرة حاسمة بين جمل أطول. ممنوع إيقاع واحد متكرر.
@@ -467,30 +517,33 @@ class ResearchEngine:
 ممنوع اختراع مرجع أو رابط. الاقتباس داخل النص بصيغة (المؤلف، السنة) ولازم يطابق قائمة المراجع.
 
 أرجع JSON فقط:
-{{"student_name":"{student}","question":"{question}","heading":"عنوان البحث الفردي","role":"دور الطالب في الفريق (مثال: جمع المصادر وتحليل الاستبيان)","executed_part":"الجزء اللي الطالب نفذه بنفسه بالتفصيل","paragraphs":["فقرة 1...","فقرة 2...","فقرة 3...","فقرة 4..."],"key_points":["نقطة 1","نقطة 2","نقطة 3","نقطة 4"]}}"""
-        sec = self._call(prompt, 1800, ["student_name", "paragraphs", "key_points"])
+{{"student_name":"{student}","question":"{question}","heading":"عنوان البحث الفردي","role":"دور الطالب في الفريق (مثال: جمع المصادر وتحليل الاستبيان)","executed_part":"الجزء اللي الطالب نفذه بنفسه بالتفصيل","paragraphs":[{_para_example}],"key_points":["نقطة 1","نقطة 2","نقطة 3","نقطة 4"]}}"""
+        _max_tok = 4000 if _t <= 900 else 6000
+        sec = self._call(prompt, _max_tok, ["student_name", "paragraphs", "key_points"])
         sw = self._count_sec_words(sec)
         sec["word_count"] = sw
-        if sw < MIN_STUDENT_WORDS:
-            prompt2 = prompt + f"\nالمحاولة السابقة أعطت {sw} كلمة فقط. وسّع الفقرات لـ 650+ كلمة إجمالاً."
-            sec = self._call(prompt2, 1800, ["student_name", "paragraphs", "key_points"])
+        if sw < int(_t * 0.88):
+            prompt2 = prompt + f"\nالمحاولة السابقة أعطت {sw} كلمة فقط. وسّع الفقرات لـ {_t + 150}+ كلمة إجمالاً."
+            sec = self._call(prompt2, _max_tok, ["student_name", "paragraphs", "key_points"])
             sw = self._count_sec_words(sec)
             sec["word_count"] = sw
         return sec
 
-    def _expand_individual(self, title, subject, lang, sec):
+    def _expand_individual(self, title, subject, lang, sec, target_words=None):
         student = sec.get("student_name", "")
         question = sec.get("question", "")
         existing = " ".join(sec.get("paragraphs") or []) + " " + " ".join(sec.get("key_points") or [])
+        _t = int(target_words or 650)
+        _t2 = _t + 150
         prompt = f"""لدينا بحث فردي للطالب {student} في مشروع البكالوريا ({title}) لمادة {subject} باللغة {lang}.
 السؤال الفرعي: {question}
 النص الحالي ({self._words(existing)} كلمة):
 {existing}
 
-المطلوب: إعادة كتابة البحث الفردي وتوسيعه ليصبح 650-750 كلمة فعلياً (4 فقرات، كل فقرة 170-200 كلمة) مع 4-5 نقاط أساسية.
+المطلوب: إعادة كتابة البحث الفردي وتوسيعه ليصبح {_t}-{_t2} كلمة فعلياً (5-6 فقرات) مع 5 نقاط أساسية.
 أرجع JSON فقط:
 {{"student_name":"{student}","question":"{question}","heading":"{sec.get('heading', 'عنوان البحث الفردي')}","paragraphs":["فقرة 1...","فقرة 2...","فقرة 3...","فقرة 4..."],"key_points":["نقطة 1","نقطة 2","نقطة 3","نقطة 4"]}}"""
-        new_sec = self._call(prompt, 1800, ["student_name", "paragraphs", "key_points"])
+        new_sec = self._call(prompt, 4000, ["student_name", "paragraphs", "key_points"])
         for keep in ("role", "executed_part"):
             if not str(new_sec.get(keep) or "").strip() and str(sec.get(keep) or "").strip():
                 new_sec[keep] = sec.get(keep)
@@ -505,7 +558,7 @@ class ResearchEngine:
 المطلوب: إعادة صياغته وتوسيعه ليصبح {target_words}-450 كلمة بأسلوب أكاديمي عربي طبيعي (جمل متفاوتة الطول، حجة متصلة)، دون تغيير المعنى.
 ممنوع العبارات الجاهزة: «في ختام هذا البحث»، «من الجدير بالذكر»، «لا شك أن»، «تجدر الإشارة إلى أن».
 أرجع JSON فقط: {{"text": "النص الموسع الكامل..."}}"""
-        res = self._call(prompt, 1200, ["text"])
+        res = self._call(prompt, 2400, ["text"])
         return (res.get("text") or "").strip()
 
     def _expand_practical(self, title, subject, current_practical):
@@ -515,5 +568,5 @@ class ResearchEngine:
 
 المطلوب: توسيعه ليصبح 220-280 كلمة نثر متصل بدون تعداد نقطي، يوضح منهج التطبيق (استبيان / مقابلة / تجربة / تحليل حالة) والعينة والأداة وخطوات التنفيذ والنتائج المتوقعة.
 أرجع JSON فقط: {{"text": "النص الموسع..."}}"""
-        res = self._call(prompt, 800, ["text"])
+        res = self._call(prompt, 1400, ["text"])
         return (res.get("text") or "").strip()

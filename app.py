@@ -72,7 +72,7 @@ def validate_research_payload(data):
     if len(names) < 2:
         return "أدخل اسمين على الأقل لفريق البحث"
     if len(names) > 5:
-        return "الحد الأقصى 5 طلاب في الفريق"
+        return "الحد الأقصى 5 طلاب في الفريق؛ لم يتم حذف أي اسم"
     seen = {}
     for n in names:
         if len(n) > MAX_NAME_LEN:
@@ -108,7 +108,9 @@ def _extra_allowed(hostname):
     if _h.endswith(('.pinggy.net', '.pinggy-free.link', '.pinggy.link')):
         return True
     for pat in EXTRA_HOSTS:
-        if pat.startswith("*.") and hostname.endswith(pat[1:]):
+        if not pat or pat in ("*", "*."):
+            continue  # wildcard-all خطر أمني
+        if pat.startswith("*.") and len(pat) > 2 and hostname.endswith(pat[1:]):
             return True
         if hostname == pat:
             return True

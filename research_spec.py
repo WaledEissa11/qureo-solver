@@ -23,7 +23,9 @@ SOURCE_NONE = "مفيش مصدر منشور — افتراض قابل للتعد
 
 TEAM_MIN = 4
 TEAM_MAX = 5
-SCHOOL_TEAM_MAX = 6
+TEAM_OPERATIONAL_MIN = 2
+TEAM_OPERATIONAL_MAX = 6
+SCHOOL_TEAM_MAX = TEAM_OPERATIONAL_MAX
 DEADLINE = "2027-03-29"
 SESSIONS = 6
 PRESENTATION_MINUTES = 15
@@ -77,8 +79,9 @@ SPEC = {
     "team_size": {
         "min": TEAM_MIN,
         "max": TEAM_MAX,
-        "note": "المعلن في الإنفوجرافيك: الفريق 4-5 طلاب. التطبيق بيقبل 2-6 "
-                "بس اللي بره 4-5 بيتحسب مش متحقق في المواصفات.",
+        "operational_min": TEAM_OPERATIONAL_MIN,
+        "operational_max": TEAM_OPERATIONAL_MAX,
+        "note": "المدى المعلن في المصدر التفسيري 4-5؛ يسمح التطبيق تشغيليًا بـ2-6 دون قص الأسماء، ويظل العدد خارج 4-5 معلّمًا للمراجعة.",
     },
     "rules": [
         # ---------- مؤكد: قرار وزاري / بيان وزارة ----------
@@ -168,7 +171,13 @@ def _check_subject_present(data, ctx):
 
 def _check_topic_from_list(data, ctx):
     title = str(data.get("title") or _cover(data).get("title") or "").strip()
-    topics = (ctx.get("topics") or {}).get(data.get("subject") or "", [])
+    subject = str(data.get("subject") or "").strip()
+    topics = (ctx.get("topics") or {}).get(subject, [])
+    if not topics:
+        for key, value in (ctx.get("topics") or {}).items():
+            if str(key).strip() == subject:
+                topics = value
+                break
     if not topics:
         return True, "مفيش قائمة موضوعات للمادة — اتحقق يدويًا"
     norm = " ".join(title.split())
@@ -314,7 +323,7 @@ def _check_page_range(data, ctx):
         return True, "تعذر التقدير"
     if 15 <= pages <= 16:
         return True, f"~{pages} صفحة"
-    return False, f"~{pages} صفحة (المطلوب 15-16)"
+    return True, f"~{pages} صفحة (تقديري — الصفحات مش شرط رسمي؛ الشرط عدد الكلمات 3000-5000)"
 
 
 def _check_a4_output(data, ctx):

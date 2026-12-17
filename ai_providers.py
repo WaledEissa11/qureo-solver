@@ -365,6 +365,7 @@ def parse_model_json(provider, model, txt):
 class BaseProvider:
     name = "base"
     pacer = None
+    timeout = 60  # افتراضي
 
     def available(self):
         return False
@@ -494,42 +495,100 @@ class GroqProvider(BaseProvider):
 
     def __init__(self):
         self.api_key = os.getenv("GROQ_API_KEY")
-        # llama-3.3-70b-versatile لسه مكتوب في صفحات الدوكيومنتس لكنه مش في
-        # /v1/models لمفتاح واليد (رجع 404). الافتراضي بقى من القايمة الحقيقية.
-        # ملاحظة مجانية: gpt-oss-120b على الخطة المجانية 8K TPM / 100 طلب يومي.
         self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.url = "https://api.groq.com/openai/v1/chat/completions"
         self.timeout = 60
 
+        self.reasoning_effort = os.getenv(
+            "GROQ_REASONING_EFFORT", "low"
+        ).strip().lower()
+
+        if self.reasoning_effort not in ("low", "medium", "high"):
+            raise ValueError(
+                "GROQ_REASONING_EFFORT must be low, medium, or high"
+            )
+
     def available(self):
         return bool(self.api_key)
+
+    def _log_usage(self, data):
+        """Log successful Groq API usage without prompts or API keys."""
+        try:
+            usage = data.get("usage") or {}
+            details = usage.get("completion_tokens_details") or {}
+
+            record = {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "provider": self.name,
+                "model": self.model,
+                "prompt_tokens": usage.get("prompt_tokens"),
+                "completion_tokens": usage.get("completion_tokens"),
+                "reasoning_tokens": details.get("reasoning_tokens"),
+                "total_tokens": usage.get("total_tokens"),
+            }
+
+            log_dir = Path(LOG_DIR) if LOG_DIR else Path("logs")
+            log_dir.mkdir(parents=True, exist_ok=True)
+
+            with open(
+                log_dir / "ai_usage.log", "a", encoding="utf-8"
+            ) as fh:
+                fh.write(json.dumps(record, ensure_ascii=False) + "\\n")
+
+        except Exception:
+            # Usage logging must never interrupt generation.
+            pass
 
     def call_json(self, prompt, max_tokens=8192, required_keys=None):
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json"
         }
+
         body = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": "You output ONLY valid JSON. No markdown, no explanations."},
-                {"role": "user", "content": prompt}
+                {
+                    "role": "user",
+                    "content": (
+                        "You output ONLY valid JSON. "
+                        "No markdown, no explanations.\\n\\n"
+                        + prompt
+                    )
+                }
             ],
             "temperature": 0.3,
             "max_tokens": max_tokens,
+            "reasoning_effort": self.reasoning_effort,
             "response_format": {"type": "json_object"}
         }
+
         size = payload_size(body)
         r = self._post(self.url, headers, body, size)
+
+        # Retry exactly once if Groq rejects JSON validation.
+        if (
+            r.status_code == 400
+            and "json_validate_failed" in vendor_message(r).lower()
+        ):
+            body.pop("response_format", None)
+            size = payload_size(body)
+            r = self._post(self.url, headers, body, size)
+
         if r.status_code >= 400:
             self._fail(r, size)
+
         data = self._read_json(r, size)
+        self._log_usage(data)
+
         txt = self._content(data, r, size)
         parsed = parse_model_json(self.name, self.model, txt)
+
         if required_keys:
             missing = [k for k in required_keys if k not in parsed]
             if missing:
                 raise ValueError(f"Missing: {missing}")
+
         self._succeeded()
         return parsed
 
