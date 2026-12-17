@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+import threading
 from pathlib import Path
 
 import requests
@@ -145,12 +146,15 @@ class _Pacer:
             self.base = 0.0
         self.interval = self.base
         self.next_at = 0.0
+        self._lock = threading.Lock()
 
     def wait(self):
-        now = time.monotonic()
-        if self.next_at > now:
-            time.sleep(self.next_at - now)
-        self.next_at = time.monotonic() + self.interval
+        with self._lock:
+            now = time.monotonic()
+            target = self.next_at if self.next_at > now else now
+            self.next_at = target + self.interval
+        if target > now:
+            time.sleep(target - now)
 
     def penalize(self, seconds, reset_tokens=None):
         """429: الفاصل بيتضاعف (بحد أقصى)، والنداء الجاي بيستنى اللي المزوّد قاله."""
@@ -768,6 +772,21 @@ class OpenRouterProvider(BaseProvider):
         return parsed
 
 
+_SHARED_PACER = None
+
+
+def _get_shared_pacer():
+    """Pacer واحد مشترك بين كل الـ AIChain instances — يمنع تزاحم النسخ المتوازية."""
+    global _SHARED_PACER
+    if _SHARED_PACER is None:
+        try:
+            interval = float(os.getenv("AI_CALL_MIN_INTERVAL", DEFAULT_CALL_INTERVAL))
+        except (TypeError, ValueError):
+            interval = DEFAULT_CALL_INTERVAL
+        _SHARED_PACER = _Pacer(interval)
+    return _SHARED_PACER
+
+
 class AIChain:
     """يجرّب المزوّدين بالترتيب. لو أي واحد فشل → الثاني.
 
@@ -784,11 +803,7 @@ class AIChain:
             "groq": GroqProvider,
             "openrouter": OpenRouterProvider,
         }
-        try:
-            interval = float(os.getenv("AI_CALL_MIN_INTERVAL", DEFAULT_CALL_INTERVAL))
-        except (TypeError, ValueError):
-            interval = DEFAULT_CALL_INTERVAL
-        self._pacer = _Pacer(interval)
+        self._pacer = _get_shared_pacer()
         try:
             self._rate_rounds = max(0, int(os.getenv("AI_RATE_LIMIT_ROUNDS",
                                                      DEFAULT_RATE_ROUNDS)))

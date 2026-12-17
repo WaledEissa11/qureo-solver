@@ -148,14 +148,17 @@ class ResearchEngine:
             qs = qs[:len(team)]
             state.update({"title": title, "subject": subject, "language": lang,
                           "mode": mode, "theme_color": color, "team": team,
-                          "questions": qs, "warnings": warnings})
+                          "questions": qs, "warnings": warnings,
+                          "variation_index": int(data.get("variation_index") or 0)})
 
+        variation = int(state.get("variation_index") or 0)
+        _vhint = self._variation_hint(variation)
         total_steps = 1 + len(team) + MAX_EXPAND_ROUNDS
         cur = 0
         emit(cur, total_steps, "بدء إعداد الهيكل العام...")
 
         master_prompt = f"""أنت مصمم مشروعات بحثية معتمد لنظام البكالوريا المصرية (الصف الثاني الثانوي 2026/2027).
-المعطيات: العنوان: {title} | المادة: {subject} | اللغة: {lang} | النمط: {mode}
+المعطيات: العنوان: {title} | المادة: {subject} | اللغة: {lang} | النمط: {mode}{_vhint}
 الفريق: {json.dumps(team, ensure_ascii=False)} | الأسئلة الفرعية: {json.dumps(qs, ensure_ascii=False)}
 
 الضوابط الإلزامية (وزارة التربية والتعليم):
@@ -214,7 +217,7 @@ class ResearchEngine:
                 continue
             emit(cur, total_steps, f"({i}/{len(team)}) كتابة البحث الفردي: {student}")
             sec = self._generate_individual(title, subject, lang, student, q, i,
-                                            target_words=PER_STUDENT_TARGET)
+                                            target_words=PER_STUDENT_TARGET, variation=variation)
             indiv.append(sec)
             cur += 1
             emit(cur, total_steps, f"({i}/{len(team)}) اكتمل: {student} ({sec.get('word_count', 0)} كلمة)")
@@ -313,6 +316,17 @@ class ResearchEngine:
             if count_total_words(master) <= before_total:
                 emit(cur, total_steps, "التوسيع ماضافش كلمات جديدة — وقفت محاولات التوسيع.")
                 break
+
+        _shared_now = (self._words(master.get("introduction"))
+                       + self._words(master.get("conclusion"))
+                       + self._words(master.get("practical_application")))
+        _indiv_now = sum(self._count_sec_words(s) for s in (master.get("individual_research") or []))
+        master["word_budget"] = {
+            "shared": _shared_now,
+            "individual": _indiv_now,
+            "total": _shared_now + _indiv_now,
+            "target": [TARGET_TOTAL_MIN, 5000],
+        }
 
         if not state.get("expand_done"):
             state["expand_done"] = True
@@ -493,14 +507,31 @@ class ResearchEngine:
         need = TARGET_TOTAL_MIN + 200 - SHARED_WORDS_ESTIMATE
         return min(PER_STUDENT_TARGET_MAX, max(MIN_STUDENT_WORDS, -(-need // n)))
 
-    def _generate_individual(self, title, subject, lang, student, question, idx, target_words=None):
+    def _variation_hint(self, variation):
+        """إرشاد التنويع: كل نسخة تأخذ زاوية تحليلية مختلفة."""
+        if not variation:
+            return ""
+        angles = [
+            "زاوية اقتصادية: ركّز على الأرقام والتكاليف والآثار المادية",
+            "زاوية اجتماعية: ركّز على الأفراد والمجتمعات والتأثير اليومي",
+            "زاوية تاريخية: اربط بجذور تاريخية والتطور عبر الزمن",
+            "زاوية تقنية: ركّز على الأدوات والعمليات والتقنيات الحديثة",
+            "زاوية نقدية: قارن وجهات النظر وانقد الافتراضات الشائعة",
+        ]
+        angle = angles[variation % len(angles)]
+        return (f"\n\nتنويعة #{variation + 1}: اجعل هذا البحث مختلفاً جذرياً عن "
+                f"أي نسخة أخرى من نفس الموضوع — {angle}. "
+                f"استخدم أمثلة ومصادر مختلفة، وترتيب حجج مختلف، ونقاطاً رئيسية مختلفة.")
+
+    def _generate_individual(self, title, subject, lang, student, question, idx, target_words=None, variation=0):
         _t = int(target_words or (MIN_STUDENT_WORDS + 70))
         _paras = 4 if _t <= 850 else 6
         _per = max(160, int(_t / _paras) + 20)
         _para_example = ",".join(f'"فقرة {k}..."' for k in range(1, _paras + 1))
+        _iv = self._variation_hint(variation)
         prompt = f"""اكتب البحث الفردي للطالب رقم {idx} في مشروع البكالوريا المصرية.
 المشروع: {title} | المادة: {subject} | اللغة: {lang}
-الطالب: {student} | سؤاله الفرعي: {question}
+الطالب: {student} | سؤاله الفرعي: {question}{_iv}
 
 المطلوب: بحث فردي لا يقل عن {_t} كلمة فعلياً (يفضل {_t + 50}-{_t + 150} كلمة) — {_paras} فقرات، كل فقرة {_per}-{_per + 30} كلمة + 4-5 نقاط أساسية.
 لازم تحدد للطالب دورًا مختلفًا عن باقي الفريق (role) والجزء اللي نفذه بنفسه (executed_part) — التقييم فردي.

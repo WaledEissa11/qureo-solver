@@ -40,9 +40,13 @@ def estimate_pages(data: dict, words_per_page: int = WORDS_PER_PAGE) -> int:
 
 
 def validate_research(data: dict):
+    _empty_stats = {"word_count": 0, "total_words": 0, "words": 0,
+                    "estimated_pages": 0, "pages": 0,
+                    "team_count": 0, "students": 0, "team": 0,
+                    "references_count": 0, "references": 0, "refs": 0}
     issues = []
     if not isinstance(data, dict):
-        return False, ["بيانات البحث غير صالحة"], {"word_count": 0, "estimated_pages": 0}
+        return False, ["بيانات البحث غير صالحة"], dict(_empty_stats)
     title = str(data.get("title") or "").strip()
     if not title:
         issues.append("عنوان البحث مفقود")
@@ -62,4 +66,10 @@ def validate_research(data: dict):
         issues.append(f"عدد الكلمات {count} أقل من الحد الأدنى {MIN_TOTAL_WORDS} (ناقص {MIN_TOTAL_WORDS - count} كلمة)")
     if count > MAX_TOTAL_WORDS:
         issues.append(f"عدد الكلمات {count} أكبر من الحد الأقصى {MAX_TOTAL_WORDS} (زيادة {count - MAX_TOTAL_WORDS} كلمة)")
-    return not issues, issues, {"word_count": count, "estimated_pages": pages}
+    stats = {
+        "word_count": count, "total_words": count, "words": count,
+        "estimated_pages": pages, "pages": pages,
+        "team_count": len(team), "students": len(team), "team": len(team),
+        "references_count": len(refs), "references": len(refs), "refs": len(refs),
+    }
+    return not issues, issues, stats

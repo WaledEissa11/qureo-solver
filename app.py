@@ -147,7 +147,12 @@ def guard():
             netloc = ""
         if not _host_allowed(netloc):
             return jsonify({"error": "Origin not allowed"}), 403
-    exposed = _tunnel_host(request.host) or bool(EXTRA_HOSTS)
+    _host_low = (request.host or "").strip().lower().split(":")[0]
+    _is_local = _host_low in ("127.0.0.1", "localhost")
+    exposed = (not _is_local) and (
+        _tunnel_host(request.host) or _extra_allowed(_host_low)
+        or bool(EXTRA_HOSTS) or ALLOW_LAN
+    )
     if exposed and not BASIC_AUTH and not ALLOW_TUNNEL_NO_AUTH:
         return jsonify({"error": "Set QUREO_BASIC_AUTH before exposing the app through a tunnel"}), 403
     if request.path.startswith('/api/research/topics') or request.path == '/health':
@@ -190,7 +195,12 @@ def create_research_task():
     problem = validate_research_payload(data)
     if problem:
         return jsonify({"error": problem}), 400
-    task_data = {
+    try:
+        variants = int(data.get("variants") or 1)
+    except (TypeError, ValueError):
+        variants = 1
+    variants = max(1, min(5, variants))
+    task_data_base = {
         "task_type": "research",
         "title": (data.get("title") or "").strip(),
         "sub_questions": data.get("sub_questions", ""),
@@ -201,8 +211,21 @@ def create_research_task():
         "theme_color": data.get("theme_color", "أخضر زيتي / ذهبي"),
     }
     try:
-        task_id = tm.start_research_task(task_data)
-        return jsonify({"success": True, "task_id": task_id, "message": "Research task started"}), 201
+        task_ids = []
+        for i in range(variants):
+            td = dict(task_data_base)
+            td["variation_index"] = i
+            task_ids.append(tm.start_research_task(td))
+        resp = {
+            "success": True,
+            "task_id": task_ids[0],
+            "variants": variants,
+            "message": ("Research task started" if variants == 1
+                        else f"Started {variants} variants"),
+        }
+        if variants > 1:
+            resp["task_ids"] = task_ids
+        return jsonify(resp), 201
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
@@ -326,9 +349,18 @@ def task_pdf(task_id):
             return jsonify({"error": "Not a research task"}), 400
     except Exception:
         return jsonify({"error": "Invalid task data"}), 400
+    template = (request.args.get("template") or "").strip().lower()
     try:
-        from pdf_builder import build_pdf_bytes
-        data = build_pdf_bytes(result)
+        if template == "ministry":
+            try:
+                from ministry_pdf import build_ministry_pdf_bytes
+                data = build_ministry_pdf_bytes(result)
+            except Exception:
+                from pdf_builder import build_pdf_bytes
+                data = build_pdf_bytes(result)
+        else:
+            from pdf_builder import build_pdf_bytes
+            data = build_pdf_bytes(result)
     except Exception as e:
         return jsonify({"error": "PDF build failed: " + str(e)}), 500
     from flask import Response
@@ -363,6 +395,140 @@ def task_json(task_id):
         mimetype="application/json",
         headers={"Content-Disposition": f'attachment; filename="research_{task_id}.json"'}
     )
+
+
+
+
+@app.route("/api/library", methods=["GET"])
+def library_list():
+    """قائمة المكتبة الجاهزة: موضوعات مع عدد النسخ."""
+    import json as _j
+    from pathlib import Path as _P
+    idx = _P(__file__).resolve().parent / "data" / "ready_projects" / "index.json"
+    if not idx.exists():
+        return jsonify({"projects": []})
+    try:
+        return jsonify(_j.loads(idx.read_text(encoding="utf-8")))
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/library/project/<project_id>/variant/<int:variant>", methods=["GET"])
+def library_variant(project_id, variant):
+    """يرجّع نتيجة نسخة جاهزة كاملة."""
+    import json as _j
+    from pathlib import Path as _P
+    f = (_P(__file__).resolve().parent / "data" / "ready_projects"
+         / f"{project_id}_v{variant}.json")
+    if not f.exists():
+        return jsonify({"error": "Variant not found"}), 404
+    try:
+        _r = _j.loads(f.read_text(encoding="utf-8"))
+        from variant_score import score_result as _score
+        return jsonify({"result": _r, "score": _score(_r)})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/library/project/<project_id>/variant/<int:variant>/pdf", methods=["GET"])
+def library_variant_pdf(project_id, variant):
+    """PDF للمكتبة الجاهزة (يدعم ?template=ministry)."""
+    import json as _j
+    from pathlib import Path as _P
+    from flask import Response as _R
+    f = (_P(__file__).resolve().parent / "data" / "ready_projects"
+         / f"{project_id}_v{variant}.json")
+    if not f.exists():
+        return jsonify({"error": "Variant not found"}), 404
+    try:
+        result = _j.loads(f.read_text(encoding="utf-8"))
+        template = (request.args.get("template") or "").strip().lower()
+        if template == "ministry":
+            try:
+                from ministry_pdf import build_ministry_pdf_bytes
+                data = build_ministry_pdf_bytes(result)
+            except Exception:
+                from pdf_builder import build_pdf_bytes
+                data = build_pdf_bytes(result)
+        else:
+            from pdf_builder import build_pdf_bytes
+            data = build_pdf_bytes(result)
+        return _R(data, mimetype="application/pdf",
+                  headers={"Content-Disposition":
+                           f'attachment; filename="library_{project_id}_v{variant}.pdf"'})
+    except Exception as e:
+        return jsonify({"error": "PDF build failed: " + str(e)}), 500
+
+
+@app.route("/sw.js")
+def service_worker():
+    """يخدم الـ Service Worker من الجذر (مطلوب لـ scope)."""
+    from flask import send_from_directory
+    return send_from_directory("static", "sw.js",
+                               mimetype="application/javascript")
+
+
+@app.route("/api/library/project/<project_id>/variant/<int:variant>/docx", methods=["GET"])
+def library_variant_docx(project_id, variant):
+    import json as _j
+    from pathlib import Path as _P
+    from flask import Response as _R
+    f = (_P(__file__).resolve().parent / "data" / "ready_projects" / f"{project_id}_v{variant}.json")
+    if not f.exists():
+        return jsonify({"error": "Variant not found"}), 404
+    try:
+        result = _j.loads(f.read_text(encoding="utf-8"))
+        from docx_builder import build_docx_bytes
+        data = build_docx_bytes(result)
+        return _R(data,
+                  mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                  headers={"Content-Disposition":
+                           f'attachment; filename="library_{project_id}_v{variant}.docx"'})
+    except Exception as e:
+        return jsonify({"error": "DOCX build failed: " + str(e)}), 500
+
+
+@app.route("/api/tasks/<task_id>/score", methods=["GET"])
+def task_score(task_id):
+    task = tm.get_task(task_id)
+    if not task:
+        return jsonify({"error": "Task not found"}), 404
+    try:
+        cd = json.loads(task.get("checkpoint_data") or "{}")
+        result = cd.get("result") or {}
+    except Exception:
+        return jsonify({"error": "Invalid task data"}), 400
+    from variant_score import score_result
+    return jsonify(score_result(result))
+
+
+@app.route("/api/variants/score", methods=["GET"])
+def variants_score():
+    ids = [s.strip() for s in (request.args.get("ids") or "").split(",") if s.strip()]
+    from variant_score import score_result
+    out = []
+    for tid in ids:
+        task = tm.get_task(tid)
+        if not task:
+            out.append({"task_id": tid, "error": "not found"})
+            continue
+        try:
+            cd = json.loads(task.get("checkpoint_data") or "{}")
+            result = cd.get("result") or {}
+        except Exception:
+            out.append({"task_id": tid, "error": "invalid"})
+            continue
+        sc = score_result(result)
+        sc["task_id"] = tid
+        sc["status"] = task.get("status")
+        sc["title"] = result.get("title") or ""
+        sc["word_count"] = result.get("word_count_estimate")
+        out.append(sc)
+    valid = [o for o in out if isinstance(o.get("score"), int)]
+    best_id = max(valid, key=lambda o: o["score"])["task_id"] if valid else None
+    for o in out:
+        o["best"] = (o.get("task_id") == best_id)
+    return jsonify({"variants": out, "best": best_id})
 
 
 @app.after_request
