@@ -32,3 +32,4 @@ server.log
 exports/
 __pycache__/
 *.pyc
+.bahthlab.env

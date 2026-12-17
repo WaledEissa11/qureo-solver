@@ -20,6 +20,12 @@ import requests
 from dotenv import load_dotenv
 
 load_dotenv()
+try:
+    _home_env = Path.home() / ".bahthlab.env"
+    if _home_env.exists():
+        load_dotenv(_home_env)
+except Exception:
+    pass
 
 try:  # مجلد اللوج من config؛ لو مش متاح بنشتغل من غير ملف لوج
     from config import LOG_DIR
@@ -146,7 +152,7 @@ class _Pacer:
             time.sleep(self.next_at - now)
         self.next_at = time.monotonic() + self.interval
 
-    def penalize(self, seconds):
+    def penalize(self, seconds, reset_tokens=None):
         """429: الفاصل بيتضاعف (بحد أقصى)، والنداء الجاي بيستنى اللي المزوّد قاله."""
         grown = self.interval * 2 if self.interval else self.base
         self.interval = min(MAX_CALL_INTERVAL, max(self.base, grown))
@@ -154,6 +160,11 @@ class _Pacer:
             asked = float(seconds or 0)
         except (TypeError, ValueError):
             asked = 0.0
+        if reset_tokens:
+            try:
+                asked = max(asked, float(reset_tokens))
+            except (TypeError, ValueError):
+                pass
         wait = min(MAX_WAIT, max(asked, self.interval))
         self.next_at = max(self.next_at, time.monotonic() + wait)
         return wait
@@ -338,7 +349,12 @@ def strip_trailing_commas(txt):
     return "".join(out)
 
 
-def parse_model_json(provider, model, txt):
+def parse_model_json(provider, model, txt, retry_fn=None):
+    """JSON الموديل: بنصلّح الفاصلة الزايدة، ولو لسه مكسور بنقول الموضع بالظبط.
+    لو الرد فاضي تماماً و retry_fn موجودة، بنعيد النداء مرة واحدة بسقف أعلى."""
+    if not (txt or "").strip() and retry_fn is not None:
+        return retry_fn()
+    cleaned = _clean_json(txt)
     """JSON الموديل: بنصلّح الفاصلة الزايدة، ولو لسه مكسور بنقول الموضع بالظبط."""
     cleaned = _clean_json(txt)
     try:
@@ -389,8 +405,15 @@ class BaseProvider:
         log_failure(self.name, self.model, status, size, text,
                     {"url": getattr(resp, "url", ""), "headers": rate_headers(resp)})
         wait = retry_after(resp)
+        reset_tokens = None
+        try:
+            _rt = (resp.headers or {}).get("x-ratelimit-reset-tokens")
+            if _rt:
+                reset_tokens = _parse_wait_value(_rt)
+        except Exception:
+            pass
         if status == 429 and self.pacer is not None:
-            self.pacer.penalize(wait)
+            self.pacer.penalize(wait, reset_tokens=reset_tokens)
         cls = ProviderRateLimited if status == 429 else ProviderError
         raise cls(message, provider=self.name, model=self.model, status=status,
                   body=text, payload_bytes=size, retry_after=wait)
@@ -433,18 +456,54 @@ class GeminiProvider(BaseProvider):
     name = "gemini"
 
     def __init__(self):
-        self.api_key = os.getenv("GEMINI_API_KEY")
+        keys = []
+        main = (os.getenv("GEMINI_API_KEY") or "").strip()
+        if main:
+            keys.append(main)
+        many = (os.getenv("GEMINI_API_KEYS") or "").strip()
+        if many:
+            for k in many.split(","):
+                k = k.strip()
+                if k and k not in keys:
+                    keys.append(k)
+        for suffix in ("_2", "_3", "_4", "_5", "_6"):
+            extra = (os.getenv("GEMINI_API_KEY" + suffix) or "").strip()
+            if extra and extra not in keys:
+                keys.append(extra)
+        self.api_keys = keys
+        self.api_key = keys[0] if keys else None
+        self._key_cooldown = {}
         self.model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
         self.timeout = int(os.getenv("GEMINI_TIMEOUT", "90"))
         self.max_retries = 2
 
     def available(self):
-        return bool(self.api_key)
+        return bool(self.api_keys)
+
+    def _active_keys(self):
+        now = time.monotonic()
+        return [k for k in self.api_keys if self._key_cooldown.get(k, 0) <= now]
+
+    def _cooldown_from_429(self, resp):
+        wait_s = retry_after(resp) or 0.0
+        try:
+            body_text = _resp_text(resp)
+            m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', body_text)
+            if m:
+                wait_s = max(float(wait_s), float(m.group(1)))
+        except Exception:
+            pass
+        return float(wait_s or 0.0)
 
     def call_json(self, prompt, max_tokens=8192, required_keys=None):
+        keys = self._active_keys()
+        if not keys:
+            raise ProviderRateLimited(
+                f"gemini: all {len(self.api_keys)} keys are in cooldown",
+                provider=self.name, model=self.model,
+            )
         url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
                f"{self.model}:generateContent")
-        headers = {"Content-Type": "application/json", "x-goog-api-key": self.api_key}
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -454,69 +513,109 @@ class GeminiProvider(BaseProvider):
             }
         }
         size = payload_size(payload)
-        attempt = 0
-        while True:
-            attempt += 1
-            r = self._post(url, headers, payload, size)
-            if r.status_code == 400 and "thinkingConfig" in payload["generationConfig"]:
-                # بعض موديلات Gemini مش بتقبل thinkingConfig — بنشيله ونجرب تاني
-                payload["generationConfig"].pop("thinkingConfig", None)
-                size = payload_size(payload)
+        last_429 = None
+        for key in keys:
+            headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+            attempt = 0
+            r = None
+            while True:
+                attempt += 1
                 r = self._post(url, headers, payload, size)
-            if r.status_code >= 500 and attempt < self.max_retries:
-                time.sleep(min(MAX_WAIT, 2 ** attempt))
+                if r.status_code == 400 and "thinkingConfig" in payload["generationConfig"]:
+                    payload["generationConfig"].pop("thinkingConfig", None)
+                    size = payload_size(payload)
+                    r = self._post(url, headers, payload, size)
+                if r.status_code >= 500 and attempt < self.max_retries:
+                    time.sleep(min(MAX_WAIT, 2 ** attempt))
+                    continue
+                break
+            if r.status_code in (401, 403):
+                self._key_cooldown[key] = time.monotonic() + 3600.0
+                log_failure(self.name, self.model, r.status_code, size, _resp_text(r),
+                            {"kind": "key_rejected", "key_tail": key[-6:]})
+                continue
+            if r.status_code == 429:
+                wait_s = self._cooldown_from_429(r)
+                if wait_s >= 15.0:
+                    self._key_cooldown[key] = time.monotonic() + min(wait_s, 3600.0)
+                log_failure(self.name, self.model, 429, size, _resp_text(r),
+                            {"kind": "rate_limited", "key_tail": key[-6:], "wait_s": wait_s})
+                last_429 = (r, size, key)
                 continue
             if r.status_code >= 400:
                 self._fail(r, size)
-            break
-
-        data = self._read_json(r, size)
-        try:
-            cand = (data.get("candidates") or [])[0]
-        except IndexError:
-            self._fail(r, size, head="gemini: الرد مفيهوش candidates")
-        if cand.get("finishReason") == "MAX_TOKENS" and max_tokens < 16384:
-            return self.call_json(prompt, 16384, required_keys)
-        try:
-            txt = cand["content"]["parts"][0]["text"]
-        except (KeyError, IndexError, TypeError):
-            self._fail(r, size, head="gemini: الرد مفيهوش نص (يمكن اتحجب)")
-        parsed = parse_model_json(self.name, self.model, txt)
-        if required_keys:
-            missing = [k for k in required_keys if k not in parsed]
-            if missing:
-                raise ValueError(f"Missing: {missing}")
-        self._succeeded()
-        return parsed
+            data = self._read_json(r, size)
+            try:
+                cand = (data.get("candidates") or [])[0]
+            except IndexError:
+                self._fail(r, size, head="gemini: no candidates")
+            if cand.get("finishReason") == "MAX_TOKENS" and max_tokens < 16384:
+                return self.call_json(prompt, 16384, required_keys)
+            try:
+                txt = cand["content"]["parts"][0]["text"]
+            except (KeyError, IndexError, TypeError):
+                self._fail(r, size, head="gemini: no text in response")
+            parsed = parse_model_json(self.name, self.model, txt)
+            if required_keys:
+                missing = [k for k in required_keys if k not in parsed]
+                if missing:
+                    raise ValueError(f"Missing: {missing}")
+            self._succeeded()
+            return parsed
+        if last_429:
+            r, size, key = last_429
+            wait_s = self._cooldown_from_429(r)
+            raise ProviderRateLimited(
+                f"gemini: all {len(self.api_keys)} keys rate-limited",
+                provider=self.name, model=self.model,
+                status=429, body=_resp_text(r), payload_bytes=size,
+                retry_after=wait_s or None,
+            )
+        raise ProviderRateLimited(
+            f"gemini: all {len(self.api_keys)} keys rejected",
+            provider=self.name, model=self.model,
+        )
 
 
 class GroqProvider(BaseProvider):
     name = "groq"
 
     def __init__(self):
-        self.api_key = os.getenv("GROQ_API_KEY")
+        keys = []
+        main = (os.getenv("GROQ_API_KEY") or "").strip()
+        if main:
+            keys.append(main)
+        many = (os.getenv("GROQ_API_KEYS") or "").strip()
+        if many:
+            for k in many.split(","):
+                k = k.strip()
+                if k and k not in keys:
+                    keys.append(k)
+        for suffix in ("_2", "_3", "_4", "_5", "_6"):
+            extra = (os.getenv("GROQ_API_KEY" + suffix) or "").strip()
+            if extra and extra not in keys:
+                keys.append(extra)
+        self.api_keys = keys
+        self.api_key = keys[0] if keys else None
+        self._key_cooldown = {}
         self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.url = "https://api.groq.com/openai/v1/chat/completions"
         self.timeout = 60
-
-        self.reasoning_effort = os.getenv(
-            "GROQ_REASONING_EFFORT", "low"
-        ).strip().lower()
-
+        self.reasoning_effort = os.getenv("GROQ_REASONING_EFFORT", "low").strip().lower()
         if self.reasoning_effort not in ("low", "medium", "high"):
-            raise ValueError(
-                "GROQ_REASONING_EFFORT must be low, medium, or high"
-            )
+            raise ValueError("GROQ_REASONING_EFFORT must be low, medium, or high")
 
     def available(self):
-        return bool(self.api_key)
+        return bool(self.api_keys)
+
+    def _active_keys(self):
+        now = time.monotonic()
+        return [k for k in self.api_keys if self._key_cooldown.get(k, 0) <= now]
 
     def _log_usage(self, data):
-        """Log successful Groq API usage without prompts or API keys."""
         try:
             usage = data.get("usage") or {}
             details = usage.get("completion_tokens_details") or {}
-
             record = {
                 "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "provider": self.name,
@@ -526,71 +625,99 @@ class GroqProvider(BaseProvider):
                 "reasoning_tokens": details.get("reasoning_tokens"),
                 "total_tokens": usage.get("total_tokens"),
             }
-
             log_dir = Path(LOG_DIR) if LOG_DIR else Path("logs")
             log_dir.mkdir(parents=True, exist_ok=True)
-
-            with open(
-                log_dir / "ai_usage.log", "a", encoding="utf-8"
-            ) as fh:
-                fh.write(json.dumps(record, ensure_ascii=False) + "\\n")
-
+            with open(log_dir / "ai_usage.log", "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
         except Exception:
-            # Usage logging must never interrupt generation.
             pass
 
+    def _cooldown_from_429(self, resp):
+        wait_s = retry_after(resp) or 0.0
+        try:
+            rt = (resp.headers or {}).get("x-ratelimit-reset-tokens")
+            if rt:
+                parsed = _parse_wait_value(rt)
+                if parsed:
+                    wait_s = max(float(wait_s), float(parsed))
+        except Exception:
+            pass
+        return float(wait_s or 0.0)
+
     def call_json(self, prompt, max_tokens=8192, required_keys=None):
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json"
-        }
-
-        body = {
-            "model": self.model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": (
-                        "You output ONLY valid JSON. "
-                        "No markdown, no explanations.\\n\\n"
-                        + prompt
-                    )
-                }
-            ],
-            "temperature": 0.3,
-            "max_tokens": max_tokens,
-            "reasoning_effort": self.reasoning_effort,
-            "response_format": {"type": "json_object"}
-        }
-
-        size = payload_size(body)
-        r = self._post(self.url, headers, body, size)
-
-        # Retry exactly once if Groq rejects JSON validation.
-        if (
-            r.status_code == 400
-            and "json_validate_failed" in vendor_message(r).lower()
-        ):
-            body.pop("response_format", None)
+        keys = self._active_keys()
+        if not keys:
+            raise ProviderRateLimited(
+                f"groq: all {len(self.api_keys)} keys are in cooldown",
+                provider=self.name, model=self.model,
+            )
+        last_429 = None
+        for key in keys:
+            headers = {
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json"
+            }
+            body = {
+                "model": self.model,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": (
+                            "You output ONLY valid JSON. "
+                            "No markdown, no explanations.\n\n"
+                            + prompt
+                        )
+                    }
+                ],
+                "temperature": 0.3,
+                "max_tokens": max_tokens,
+                "reasoning_effort": self.reasoning_effort,
+                "response_format": {"type": "json_object"}
+            }
             size = payload_size(body)
             r = self._post(self.url, headers, body, size)
-
-        if r.status_code >= 400:
-            self._fail(r, size)
-
-        data = self._read_json(r, size)
-        self._log_usage(data)
-
-        txt = self._content(data, r, size)
-        parsed = parse_model_json(self.name, self.model, txt)
-
-        if required_keys:
-            missing = [k for k in required_keys if k not in parsed]
-            if missing:
-                raise ValueError(f"Missing: {missing}")
-
-        self._succeeded()
-        return parsed
+            if r.status_code == 400 and "json_validate_failed" in vendor_message(r).lower():
+                body.pop("response_format", None)
+                size = payload_size(body)
+                r = self._post(self.url, headers, body, size)
+            if r.status_code in (401, 403):
+                self._key_cooldown[key] = time.monotonic() + 3600.0
+                log_failure(self.name, self.model, r.status_code, size, _resp_text(r),
+                            {"kind": "key_rejected", "key_tail": key[-6:]})
+                continue
+            if r.status_code == 429:
+                wait_s = self._cooldown_from_429(r)
+                if wait_s >= 15.0:
+                    self._key_cooldown[key] = time.monotonic() + min(wait_s, 3600.0)
+                log_failure(self.name, self.model, 429, size, _resp_text(r),
+                            {"kind": "rate_limited", "key_tail": key[-6:], "wait_s": wait_s})
+                last_429 = (r, size, key)
+                continue
+            if r.status_code >= 400:
+                self._fail(r, size)
+            data = self._read_json(r, size)
+            self._log_usage(data)
+            txt = self._content(data, r, size)
+            parsed = parse_model_json(self.name, self.model, txt)
+            if required_keys:
+                missing = [k for k in required_keys if k not in parsed]
+                if missing:
+                    raise ValueError(f"Missing: {missing}")
+            self._succeeded()
+            return parsed
+        if last_429:
+            r, size, key = last_429
+            wait_s = self._cooldown_from_429(r)
+            raise ProviderRateLimited(
+                f"groq: all {len(self.api_keys)} keys rate-limited",
+                provider=self.name, model=self.model,
+                status=429, body=_resp_text(r), payload_bytes=size,
+                retry_after=wait_s or None,
+            )
+        raise ProviderRateLimited(
+            f"groq: all {len(self.api_keys)} keys rejected",
+            provider=self.name, model=self.model,
+        )
 
 
 class OpenRouterProvider(BaseProvider):

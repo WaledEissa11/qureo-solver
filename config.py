@@ -8,6 +8,9 @@ DATA_DIR = BASE_DIR / "data"
 try:
     from dotenv import load_dotenv
     load_dotenv(BASE_DIR / ".env")
+    _home_env = Path.home() / ".bahthlab.env"
+    if _home_env.exists():
+        load_dotenv(_home_env)
 except Exception:
     pass
 LOG_DIR = BASE_DIR / "logs"
