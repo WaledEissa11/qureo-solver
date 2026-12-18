@@ -54,6 +54,61 @@ def _ar(text):
         return str(text)
 
 
+def _normalize_text(text):
+    import re
+    s = str(text or "")
+    s = re.sub(r"(?<!\\)\\n", "\n", s)
+    s = re.sub(r"(?<!\\)\\t", " ", s)
+    return s.replace("\r", "")
+
+
+def _wrap_lines_by_width(pdf, logical_text, max_w):
+    words = logical_text.split()
+    if not words:
+        return []
+    lines, cur = [], []
+    for w in words:
+        if pdf.get_string_width(_ar(w)) > max_w:
+            if cur:
+                lines.append(" ".join(cur)); cur = []
+            chunk = ""
+            for ch in w:
+                cand = chunk + ch
+                if pdf.get_string_width(_ar(cand)) > max_w and chunk:
+                    lines.append(chunk); chunk = ch
+                else:
+                    chunk = cand
+            if chunk:
+                cur = [chunk]
+            continue
+        cand = (" ".join(cur) + " " + w) if cur else w
+        if cur and pdf.get_string_width(_ar(cand)) > max_w:
+            lines.append(" ".join(cur)); cur = [w]
+        else:
+            cur.append(w)
+    if cur:
+        lines.append(" ".join(cur))
+    return lines
+
+
+def _draw_para(pdf, text, line_h=7):
+    _fam, _sty, _sz = pdf.font_family, pdf.font_style, pdf.font_size_pt
+    s = _normalize_text(text)
+    max_w = pdf.w - pdf.l_margin - pdf.r_margin
+    for para in s.split("\n"):
+        para = para.strip()
+        if not para:
+            if pdf.get_y() + 4 > pdf.h - pdf.b_margin:
+                pdf.add_page(); pdf.set_font(_fam, _sty, _sz)
+            pdf.ln(4); continue
+        for line in _wrap_lines_by_width(pdf, para, max_w):
+            if pdf.get_y() + line_h > pdf.h - pdf.b_margin:
+                pdf.add_page(); pdf.set_font(_fam, _sty, _sz)
+            pdf.set_x(pdf.l_margin)
+            pdf.cell(max_w, line_h, _ar(line), align="R")
+            pdf.ln(line_h)
+
+
 class _MinistryPDF(FPDF):
     def __init__(self, font_path):
         super().__init__(orientation="P", unit="mm", format="A4")
@@ -155,13 +210,7 @@ def _section(pdf, title, body, new_page=True):
     pdf.ln(12)
     pdf.set_text_color(0, 0, 0)
     pdf.set_font("Ar", size=12)
-    for para in str(body or "").split("\n"):
-        para = para.strip()
-        if not para:
-            pdf.ln(4)
-            continue
-        pdf.multi_cell(0, 7, _ar(para))
-        pdf.ln(2)
+    _draw_para(pdf, body, line_h=7)
 
 
 def _individual(pdf, sec, idx):
@@ -179,7 +228,7 @@ def _individual(pdf, sec, idx):
     pdf.set_text_color(0, 0, 0)
     pdf.set_font("Ar", size=12)
     for para in sec.get("paragraphs") or []:
-        pdf.multi_cell(0, 7, _ar(para))
+        _draw_para(pdf, para, line_h=7)
         pdf.ln(3)
     kp = sec.get("key_points") or []
     if kp:
@@ -190,7 +239,7 @@ def _individual(pdf, sec, idx):
         pdf.ln(8)
         pdf.set_text_color(0, 0, 0)
         for p in kp:
-            pdf.multi_cell(0, 7, _ar("• " + str(p)))
+            _draw_para(pdf, "• " + str(p), line_h=7)
             pdf.ln(1)
 
 
@@ -203,7 +252,7 @@ def _references(pdf, refs):
     pdf.set_text_color(0, 0, 0)
     pdf.set_font("Ar", size=11)
     for i, r in enumerate(refs or [], 1):
-        pdf.multi_cell(0, 7, _ar(f"{i}. {r}"))
+        _draw_para(pdf, f"{i}. {r}", line_h=7)
         pdf.ln(2)
 
 
