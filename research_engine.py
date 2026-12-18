@@ -543,6 +543,11 @@ class ResearchEngine:
         except Exception:
             pass
 
+        try:
+            from text_fix import neutralize_result_claims_in_doc as _n4
+            master["text_fix_changes"] += _n4(master)
+        except Exception:
+            pass
         spec_result = research_spec.check(master, ctx=_spec_context())
         master["spec_check"] = spec_result
         if spec_result["failed"]:
