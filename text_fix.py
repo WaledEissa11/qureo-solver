@@ -126,3 +126,85 @@ def fix_stray_english(data):
         if key in data:
             data[key] = walk(data[key])
     return changes
+
+# ============ Fix #4: neutralize result claims ============
+_AR_DIGITS_MAP = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+_PERCENT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*[%٪]")
+_ILA_PCT_RE = re.compile(r"\s+إلى\s+(\d+(?:[.,]\d+)?)\s*[%٪]")
+_RESULT_VERB_RE = re.compile(r"(?:أظهرت|أظهر|ارتفعت|ارتفع|تحسنت|تحسن|تبينت|تبين|بلغت|بلغ|سجلت|سجل|وصلت|وصل|انخفضت|انخفض|زادت|زاد|قلت|قل|أثبتت|أثبت|كشفت|كشف|أكدت|أكد|أشارت|أشار)")
+_SUBJECT_RE = re.compile(r"(?:طلاب|طالب|طلبة|عينة|مستجيبين|مستجيب|منهم|المشاركون|المبحوثين|المبحوثون|الأفراد|الأشخاص)")
+
+_VERB_TO_PREDICTION = {
+    "أظهرت": "يُتوقع أن تُظهر", "أظهر": "يُتوقع أن يُظهر",
+    "ارتفعت": "يُتوقع أن ترتفع", "ارتفع": "يُتوقع أن يرتفع",
+    "تحسنت": "يُتوقع أن تتحسن", "تحسن": "يُتوقع أن يتحسن",
+    "تبينت": "يُتوقع أن يتبين", "تبين": "يُتوقع أن يتبين",
+    "بلغت": "يُتوقع أن تبلغ", "بلغ": "يُتوقع أن يبلغ",
+    "سجلت": "يُتوقع أن تسجل", "سجل": "يُتوقع أن يسجل",
+    "وصلت": "يُتوقع أن تصل", "وصل": "يُتوقع أن يصل",
+    "انخفضت": "يُتوقع أن تنخفض", "انخفض": "يُتوقع أن ينخفض",
+    "زادت": "يُتوقع أن تزيد", "زاد": "يُتوقع أن يزيد",
+    "قلت": "يُتوقع أن تقل", "قل": "يُتوقع أن يقل",
+    "أثبتت": "يُتوقع أن يتبين", "أثبت": "يُتوقع أن يتبين",
+    "كشفت": "يُتوقع أن تكشف", "كشف": "يُتوقع أن يكشف",
+    "أكدت": "يُتوقع أن يؤكد", "أكد": "يُتوقع أن يؤكد",
+    "أشارت": "يُتوقع أن تشير", "أشار": "يُتوقع أن يشير",
+}
+
+def _pct_to_word(match):
+    try:
+        raw = match.group(1).translate(_AR_DIGITS_MAP)
+        val = float(raw.replace(",", "."))
+        if val >= 50: return "نسبة كبيرة"
+        elif val >= 25: return "نسبة معتبرة"
+        elif val > 0: return "نسبة قليلة"
+        return "نسبة"
+    except (ValueError, TypeError):
+        return "نسبة"
+
+def _replace_percentages(text):
+    text = _ILA_PCT_RE.sub(" بشكل ملحوظ", text)
+    return _PERCENT_RE.sub(_pct_to_word, text)
+
+def _transform_result_sentence(sentence):
+    s = _replace_percentages(sentence)
+    m = _RESULT_VERB_RE.search(s)
+    if m:
+        old_verb = m.group(0)
+        new_verb = _VERB_TO_PREDICTION.get(old_verb, old_verb)
+        s = s[:m.start()] + new_verb + s[m.end():]
+    return s
+
+def neutralize_result_claims(text):
+    if not isinstance(text, str) or not text:
+        return text, 0
+    parts = re.split(r"(?<=[.!؟])(\s+)", text)
+    out, changes = [], 0
+    for i in range(0, len(parts), 2):
+        sent = parts[i]
+        sep = parts[i + 1] if i + 1 < len(parts) else ""
+        has_pct = bool(_PERCENT_RE.search(sent))
+        has_verb = bool(_RESULT_VERB_RE.search(sent))
+        has_subj = bool(_SUBJECT_RE.search(sent))
+        if has_pct and has_verb and has_subj:
+            sent = _transform_result_sentence(sent)
+            changes += 1
+        out.append(sent)
+        if sep: out.append(sep)
+    return "".join(out), changes
+
+def neutralize_result_claims_in_doc(data):
+    if not isinstance(data, dict): return 0
+    changes = 0
+    def walk(value):
+        nonlocal changes
+        if isinstance(value, str):
+            cleaned, n = neutralize_result_claims(value)
+            changes += n
+            return cleaned
+        if isinstance(value, list): return [walk(v) for v in value]
+        if isinstance(value, dict): return {k: walk(v) for k, v in value.items()}
+        return value
+    for key in ("introduction", "conclusion", "practical_application", "individual_research"):
+        if key in data: data[key] = walk(data[key])
+    return changes
