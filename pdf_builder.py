@@ -121,6 +121,8 @@ def _split_long_words(text, max_chars=80):
 
 class _PDF(FPDF):
     def footer(self):
+        if self.page_no() == 1:
+            return
         self.set_y(-14)
         self.set_font("DocFont", size=9)
         self.set_text_color(120, 120, 120)
@@ -166,22 +168,36 @@ def build_pdf_bytes(data):
             pdf.ln(after)
 
     c = data.get("cover") or {}
-    pdf.ln(28)
-    para(c.get("ministry", ""), 15, 8, "C", (15, 82, 87))
-    if c.get("directorate"):
-        para(c.get("directorate", ""), 11, 7, "C", (71, 85, 105))
-    para(c.get("grade", ""), 12.5, 7.5, "C", (51, 65, 85))
-    para("العام الدراسي: " + str(c.get("academic_year", "")), 11, 7, "C", (100, 116, 139))
-    pdf.ln(12)
-    para("مادة: " + str(data.get("subject", "")), 14, 8, "C", (15, 82, 87))
-    para(data.get("title", ""), 21, 12, "C", (15, 23, 42))
-    pdf.ln(10)
-    para("فريق البحث", 14, 8, "C", (15, 82, 87))
+    RED, BLUE, DARK = (200, 30, 30), (25, 60, 175), (20, 20, 20)
+
+    def label(t):
+        para(t, 12, 7.5, "C", RED, before=5)
+
+    def value(t, size=15):
+        t = str(t or "").strip()
+        if t:
+            para(t, size, size * 0.55, "C", BLUE, after=2)
+        else:
+            pdf.ln(size * 0.8)
+
+    pdf.set_draw_color(120, 120, 120)
+    pdf.set_line_width(0.4)
+    pdf.rect(10, 10, 190, 277)
+    pdf.ln(16)
+    para("مشروع بحثي في مادة " + str(data.get("subject", "")), 12, 7.5, "C", DARK, after=12)
+    label("الموضوع")
+    value(data.get("title", ""), 17)
+    label("فريق البحث")
     for name in c.get("team") or []:
-        para("• " + str(name), 12, 7, "C")
-    if c.get("supervisor"):
-        pdf.ln(8)
-        para(c["supervisor"], 11, 7, "C", (100, 116, 139))
+        value(str(name), 15)
+    label("الصف")
+    value(c.get("grade"), 14)
+    label("اسم المدرسة")
+    value(c.get("school"), 14)
+    label("اسم المدرس")
+    value(c.get("teacher") or c.get("supervisor"), 14)
+    pdf.ln(14)
+    para("العام الدراسي: " + "\u202A" + str(c.get("academic_year", "")) + "\u202C", 13, 8, "C", DARK)
 
     pdf.add_page()
     para("فهرس البحث", 18, 10, "R", (15, 82, 87), after=4)
@@ -190,12 +206,34 @@ def build_pdf_bytes(data):
 
     pdf.add_page()
     para("المقدمة المشتركة", 18, 10, "R", (15, 82, 87), after=4)
-    para(data.get("introduction", ""), 12, 7)
+    para(data.get("introduction", ""), 13, 7.5)
 
     for i, sec in enumerate(data.get("individual_research") or [], 1):
         pdf.add_page()
-        para(f"البحث الفردي {i} — {sec.get('student_name', '')}", 16, 10, "R", (15, 82, 87))
-        para("السؤال الفرعي: " + str(sec.get("question", "")), 11, 6.5, "R", (71, 85, 105))
+        # اسم الطالب في شريط غامق
+        try:
+            _fam = getattr(pdf, "font_family", None) or "Ar"
+            pdf.set_fill_color(15, 82, 87)
+            pdf.set_text_color(255, 255, 255)
+            pdf.set_font(_fam, "", 16)
+            pdf.set_x(8)
+            pdf.multi_cell(pdf.w - 16, 10, _shape(f"البحث الفردي {i} — {sec.get('student_name', '')}"), align="R", fill=True)
+            pdf.ln(3)
+        except Exception:
+            para(f"البحث الفردي {i} — {sec.get('student_name', '')}", 16, 10, "R", (15, 82, 87))
+        # السؤال الفرعي في صندوق
+        try:
+            _fam2 = getattr(pdf, "font_family", None) or "Ar"
+            pdf.set_draw_color(15, 82, 87)
+            pdf.set_line_width(0.4)
+            pdf.set_fill_color(245, 247, 250)
+            pdf.set_text_color(71, 85, 105)
+            pdf.set_font(_fam2, "", 11)
+            pdf.set_x(8)
+            pdf.multi_cell(pdf.w - 16, 6.5, _shape("السؤال الفرعي: " + str(sec.get("question", ""))), align="R", border=1, fill=True)
+            pdf.ln(3)
+        except Exception:
+            para("السؤال الفرعي: " + str(sec.get("question", "")), 11, 6.5, "R", (71, 85, 105))
         if sec.get("role"):
             para("الدور: " + str(sec.get("role", "")), 11, 6.5, "R", (71, 85, 105))
         if sec.get("executed_part"):
@@ -203,7 +241,7 @@ def build_pdf_bytes(data):
         if sec.get("heading"):
             para(sec["heading"], 13.5, 8, "R", (15, 82, 87))
         for p in sec.get("paragraphs") or []:
-            para(p, 12, 7)
+            para(p, 13, 7.5)
         kp = sec.get("key_points") or []
         if kp:
             para("أهم النقاط:", 12.5, 7, "R", (15, 82, 87))
@@ -216,11 +254,11 @@ def build_pdf_bytes(data):
     if practical.strip():
         pdf.add_page()
         para("التطبيق العملي", 18, 10, "R", (15, 82, 87), after=4)
-        para(practical, 12, 7)
+        para(practical, 13, 7.5)
 
     pdf.add_page()
     para("الخلاصة والنتائج والتوصيات", 18, 10, "R", (15, 82, 87), after=4)
-    para(data.get("conclusion", ""), 12, 7)
+    para(data.get("conclusion", ""), 13, 7.5)
 
     pdf.add_page()
     para("المراجع والمصادر", 18, 10, "R", (15, 82, 87), after=4)
@@ -230,7 +268,19 @@ def build_pdf_bytes(data):
         para(f"المراجع المتحقق منها: {_v} • محتاجة مراجعة: {len(_flags) - _v}", 10.5, 6, "R", (100, 116, 139), after=2)
     for i, ref in enumerate(data.get("references") or [], 1):
         _mark = "  (محتاج مراجعة)" if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
-        para(f"{i}. {ref}{_mark}", 12, 7)
+        _ref_str = str(ref or "")
+        _doi_url = None
+        for _sep in ("https://doi.org/", "http://doi.org/", "https://", "http://"):
+            _idx = _ref_str.find(_sep)
+            if _idx > 0:
+                _doi_url = _ref_str[_idx:].strip()
+                _ref_str = _ref_str[:_idx].strip().rstrip(".")
+                break
+        if _doi_url:
+            para(f"{i}. {_ref_str}{_mark}", 12, 7)
+            para(_doi_url, 10, 6, "L", (37, 99, 235))
+        else:
+            para(f"{i}. {_ref_str}{_mark}", 12, 7)
     if data.get("ai_disclosure"):
         pdf.ln(8)
         para("إقرار استخدام أدوات الذكاء الاصطناعي:", 12.5, 7, "R", (180, 83, 9))
