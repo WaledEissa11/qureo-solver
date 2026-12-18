@@ -142,9 +142,29 @@ class ResearchEngine:
             if team_note:
                 warnings.append(team_note)
 
-            qs = [q.strip() for q in (data.get("sub_questions") or "").splitlines() if q.strip()]
+            # الأسئلة الفرعية — فلترة العامة (== العنوان) + زوايا مختلفة لكل طالب
+            _raw_qs = [q.strip() for q in (data.get("sub_questions") or "").splitlines() if q.strip()]
+            def _is_generic_sub(q, t):
+                qn = " ".join(q.split()).strip().rstrip("؟?.")
+                tn = " ".join(t.split()).strip()
+                if not qn:
+                    return True
+                if qn == tn:
+                    return True
+                if tn and tn in qn and (len(qn) - len(tn)) < 40:
+                    return True
+                return False
+            qs = [q for q in _raw_qs if not _is_generic_sub(q, title)]
+            _ANGLES_FALLBACK = [
+                "الجذور التاريخية: كيف تطور الموضوع عبر العصور حتى اليوم؟",
+                "السياسة والدبلوماسية: ما الأدوات السياسية لمصر في هذا الملف؟",
+                "الاقتصاد والموارد: ما الأبعاد الاقتصادية والأثر المالي للموضوع؟",
+                "الإعلام والرأي العام: كيف يعرض الإعلام الموضوع وكيف يتفاعل معه الرأي العام؟",
+                "القانون والمؤسسات: ما الأطر القانونية والمؤسسية الحاكمة؟",
+                "السيناريوهات المستقبلية: ما التحديات القادمة والخيارات المتاحة؟",
+            ]
             while len(qs) < len(team):
-                qs.append(f"محور فرعي {len(qs)+1}: دراسة تحليلية حول {title}")
+                qs.append(_ANGLES_FALLBACK[len(qs) % len(_ANGLES_FALLBACK)])
             qs = qs[:len(team)]
             state.update({"title": title, "subject": subject, "language": lang,
                           "mode": mode, "theme_color": color, "team": team,
@@ -168,7 +188,7 @@ class ResearchEngine:
 4. المراجع: 5-6 مراجع موثقة بالكامل.
 5. إقرار استخدام الذكاء الاصطناعي (ضابط إلزامي).
 6. عرض تقديمي 6-8 شرائح.
-7. التطبيق العملي (ضابط إلزامي): قسم مستقل من 220-300 كلمة يوضح الجانب التطبيقي (استبيان / مقابلة / تجربة / تحليل حالة / دراسة ميدانية) بخطوات تنفيذية ونتائج متوقعة.
+7. التطبيق العملي (ضابط إلزامي): قسم مستقل من 220-300 كلمة يوضح الجانب التطبيقي (استبيان / مقابلة / تجربة / تحليل حالة / دراسة ميدانية) بخطوات تنفيذية **ونتائج فعلية رقمية** (نِسَب، أعداد، حالات موثّقة) — ممنوع "من المتوقع أن" أو "سيتم" أو "سنقوم".
 
 قواعد الأسلوب (إلزامية — النص لازم يبان مكتوب بقلم طالب مجتهد، مش مولّد آلي):
 - جمل متفاوتة الطول: جملة قصيرة حاسمة بين جمل أطول. ممنوع إيقاع واحد متكرر.
@@ -182,14 +202,21 @@ class ResearchEngine:
 قواعد المراجع: 5-6 مراجع حقيقية موجودة فعلًا بصيغة APA 7، وكل مرجع لازم ينتهي بـ DOI حقيقي أو رابط يعمل.
 ممنوع اختراع مرجع أو رابط. الاقتباس داخل النص بصيغة (المؤلف، السنة) ولازم يطابق قائمة المراجع.
 
+قواعد الدقة والميتا-نص (إلزامية):
+- ممنوع الميتا-نص تمامًا: لا تكتب "يسعى هذا البحث إلى تقديم..." أو "تهدف هذه المقدمة..." أو "في ختام هذه المقدمة" أو "في هذا القسم سنوضح..." — اكتب المحتوى الفعلي مباشرة.
+- التطبيق العملي: استخدم صيغة فعلية مكتملة (نتائج فعلية بالأرقام)، ممنوع "من المتوقع أن" أو "سيتم" أو "سنقوم".
+- ممنوع اختراع أسماء/مؤسسات/تواريخ. إذا لم تكن السنة أو اسم المؤسسة مؤكدًا تاريخيًا، لا تذكره.
+- التواريخ الرئيسية الصحيحة: صلاح الدين أسس الدولة الأيوبية 1171 (وليست المملوكية)؛ المماليك 1250؛ تأميم القناة 1956؛ كامب ديفيد 1978؛ النكبة 1948 (ليست "الثورة الفلسطينية")؛ ثورة 1919 في مصر.
+- صيغة الاستشهاد: (المؤلف، السنة) تُدرج داخل الجملة قبل النقطة — لا تبدأ بها الجملة التالية.
+
 أرجع JSON صالح فقط:
 {{"title":"{title}","subject":"{subject}","language":"{lang}","theme_color":"{color}","main_question":"سؤال البحث الرئيسي للفريق كله (سؤال واحد يجمع كل الأسئلة الفرعية)",
 "ai_disclosure":"تم استخدام أدوات الذكاء الاصطناعي للمساعدة في البحث والتنظيم وفق ضوابط وزارة التربية والتعليم، مع فهم الطلاب الكامل ومراجعتهم وعدم النقل الحرفي.",
 "cover":{{"ministry":"وزارة التربية والتعليم والتعليم الفني","directorate":"الإدارة التعليمية والمدرسة الثانوية","grade":"الصف الثاني الثانوي - نظام البكالوريا","academic_year":"2026 / 2027","subject":"{subject}","title":"{title}","team":{json.dumps(team, ensure_ascii=False)},"supervisor":"تحت إشراف معلم المادة"}},
 "index":["الغلاف","الفهرس","المقدمة المشتركة","الأبحاث الفردية للطلاب","التطبيق العملي","الخلاصة والنتائج والتوصيات","المراجع وإقرار الذكاء الاصطناعي"],
-"introduction":"مقدمة مشتركة شاملة (380-450 كلمة)...",
-"conclusion":"خلاصة ونتائج وتوصيات مشتركة (380-450 كلمة)...",
-"practical_application":"قسم التطبيق العملي (220-300 كلمة): المنهج والأداة (استبيان / مقابلة / تجربة)، خطوات التنفيذ، النتائج المتوقعة...",
+"introduction":"مقدمة فعلية عن موضوع البحث (380-450 كلمة): أهمية الموضوع بأرقام وأمثلة، سؤال البحث الرئيسي، الإشكالية، خطة موجزة — ممنوع وصف لما ستحتويه المقدمة.",
+"conclusion":"خلاصة فعلية بالنتائج والتوصيات (380-450 كلمة): إجابات محددة على سؤال البحث بالأرقام، توصيات قابلة للتنفيذ — ممنوع وصف لما ستكون عليه الخلاصة.",
+"practical_application":"قسم التطبيق العملي (220-300 كلمة): المنهج والأداة (استبيان / مقابلة / تجربة / تحليل حالة)، خطوات التنفيذ، النتائج الفعلية بالأرقام (نِسَب/أعداد/حالات)...",
 "references":["مرجع 1 موثق كاملاً","مرجع 2 موثق كاملاً","مرجع 3 موثق كاملاً","مرجع 4 موثق كاملاً","مرجع 5 موثق كاملاً"],
 "slides":[{{"slide_title":"شريحة 1","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 2","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 3","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 4","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 5","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 6","bullets":["نقطة","نقطة","نقطة"]}}]}}"""
 
@@ -217,7 +244,8 @@ class ResearchEngine:
                 continue
             emit(cur, total_steps, f"({i}/{len(team)}) كتابة البحث الفردي: {student}")
             sec = self._generate_individual(title, subject, lang, student, q, i,
-                                            target_words=PER_STUDENT_TARGET, variation=variation)
+                                            target_words=PER_STUDENT_TARGET, variation=variation,
+                                            total_students=len(team))
             indiv.append(sec)
             cur += 1
             emit(cur, total_steps, f"({i}/{len(team)}) اكتمل: {student} ({sec.get('word_count', 0)} كلمة)")
@@ -441,6 +469,21 @@ class ResearchEngine:
         master["warnings"] = warnings + issues
         master["ministry_compliance"] = {"ok": ok, "issues": issues, "stats": stats}
 
+        # فحص الميتا-نص (نص وصفي بدل المحتوى)
+        try:
+            from content_guard import scan_document as _cg_scan
+            _meta_hits = _cg_scan(master)
+            if _meta_hits:
+                master["meta_text_warning"] = {
+                    "count": len(_meta_hits),
+                    "fields": list(_meta_hits.keys())[:8],
+                }
+                warnings.append(
+                    f"⚠️ {len(_meta_hits)} حقل به ميتا-نص (نص وصفي بدل المحتوى) — راجعه يدويًا قبل التسليم."
+                )
+        except Exception:
+            pass
+
         emit(total_steps, total_steps,
              f"اكتمل التوليد — {master['word_count_estimate']} كلمة | تقدير {stats.get('estimated_pages', '?')} صفحة"
              + ("" if ok else " ⚠"))
@@ -523,15 +566,37 @@ class ResearchEngine:
                 f"أي نسخة أخرى من نفس الموضوع — {angle}. "
                 f"استخدم أمثلة ومصادر مختلفة، وترتيب حجج مختلف، ونقاطاً رئيسية مختلفة.")
 
-    def _generate_individual(self, title, subject, lang, student, question, idx, target_words=None, variation=0):
+    def _student_angle_hint(self, idx, total):
+        if not total or total < 2:
+            return ""
+        angles = [
+            "البُعد التاريخي والجذور",
+            "البُعد السياسي والدبلوماسي",
+            "البُعد الاقتصادي والموارد",
+            "البُعد الاجتماعي والإعلامي",
+            "البُعد القانوني والمؤسسي",
+            "البُعد المستقبلي والسيناريوهات",
+        ]
+        my_angle = angles[(idx - 1) % len(angles)]
+        others = [angles[j % len(angles)] for j in range(total) if j != (idx - 1)]
+        return (
+            f"\n\n⚠️ تميز فردي إلزامي (طالب #{idx} من {total}):\n"
+            f"- زاوية هذا البحث: {my_angle}\n"
+            f"- زوايا زملائك (تجنبها تمامًا): {', '.join(others[:4])}\n"
+            f"- ابدأ من زاويتك ({my_angle}) واستخدم أمثلة وأرقامًا ومصادر مختلفة عنهم.\n"
+            f"- ممنوع تكرار نفس المحطات التاريخية أو نفس الأحداث الرئيسية."
+        )
+
+    def _generate_individual(self, title, subject, lang, student, question, idx, target_words=None, variation=0, total_students=None):
         _t = int(target_words or (MIN_STUDENT_WORDS + 70))
         _paras = 4 if _t <= 850 else 6
         _per = max(160, int(_t / _paras) + 20)
         _para_example = ",".join(f'"فقرة {k}..."' for k in range(1, _paras + 1))
         _iv = self._variation_hint(variation)
+        _angle_hint = self._student_angle_hint(idx, total_students)
         prompt = f"""اكتب البحث الفردي للطالب رقم {idx} في مشروع البكالوريا المصرية.
 المشروع: {title} | المادة: {subject} | اللغة: {lang}
-الطالب: {student} | سؤاله الفرعي: {question}{_iv}
+الطالب: {student} | سؤاله الفرعي: {question}{_iv}{_angle_hint}
 
 المطلوب: بحث فردي لا يقل عن {_t} كلمة فعلياً (يفضل {_t + 50}-{_t + 150} كلمة) — {_paras} فقرات، كل فقرة {_per}-{_per + 30} كلمة + 4-5 نقاط أساسية.
 لازم تحدد للطالب دورًا مختلفًا عن باقي الفريق (role) والجزء اللي نفذه بنفسه (executed_part) — التقييم فردي.
@@ -597,7 +662,7 @@ class ResearchEngine:
 النص الحالي ({self._words(current_practical)} كلمة):
 {current_practical}
 
-المطلوب: توسيعه ليصبح 220-280 كلمة نثر متصل بدون تعداد نقطي، يوضح منهج التطبيق (استبيان / مقابلة / تجربة / تحليل حالة) والعينة والأداة وخطوات التنفيذ والنتائج المتوقعة.
+المطلوب: توسيعه ليصبح 220-280 كلمة نثر متصل بدون تعداد نقطي، يوضح منهج التطبيق (استبيان / مقابلة / تجربة / تحليل حالة) والعينة والأداة وخطوات التنفيذ والنتائج الفعلية بالأرقام (نِسَب/أعداد/حالات).
 أرجع JSON فقط: {{"text": "النص الموسع..."}}"""
         res = self._call(prompt, 1400, ["text"])
         return (res.get("text") or "").strip()
