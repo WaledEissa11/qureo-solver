@@ -84,55 +84,67 @@ class _MinistryPDF(FPDF):
 
 
 def _cover(pdf, result):
+    """غلاف مطابق لصور المشاريع: إطار أسود مزدوج + عناوين حمراء + المدرسة والمدرس فاضيين + أسماء الطلاب تحت بعض."""
     cover = result.get("cover") or {}
     pdf.add_page()
-    pdf.set_y(30)
-    pdf.set_font("Ar", size=22)
-    pdf.cell(0, 12, _ar("مشروع بحثي في مادة"), align="C")
-    pdf.ln(10)
-    pdf.set_font("Ar", size=24)
-    pdf.set_text_color(15, 82, 87)
-    pdf.cell(0, 12, _ar(cover.get("subject") or result.get("subject") or ""),
-             align="C")
-    pdf.set_text_color(0, 0, 0)
-    pdf.ln(18)
 
-    def row(label, value, bold_value=False):
-        pdf.set_font("Ar", size=13)
-        pdf.set_text_color(120, 30, 30)
-        pdf.cell(60, 9, _ar(label + ":"), align="R")
-        pdf.set_text_color(20, 20, 90)
-        pdf.set_font("Ar", size=13)
-        pdf.cell(0, 9, _ar(value if value else "________________"), align="R")
-        pdf.ln(10)
+    pdf.set_draw_color(0, 0, 0)
+    pdf.set_line_width(1.0)
+    pdf.rect(10, 10, 190, 277)
+    pdf.set_line_width(0.3)
+    pdf.rect(13, 13, 184, 271)
+    pdf.set_line_width(0.2)
 
-    pdf.set_y(78)
-    row("الموضوع", cover.get("title") or result.get("title") or "")
-    team = cover.get("team") or []
-    pdf.set_font("Ar", size=13)
-    pdf.set_text_color(120, 30, 30)
-    pdf.cell(60, 9, _ar("فريق البحث:"), align="R")
-    pdf.set_text_color(20, 20, 90)
-    if team:
-        pdf.cell(0, 9, _ar(team[0]), align="R")
-        pdf.ln(9)
-        pdf.set_x(0)
-        for name in team[1:]:
-            pdf.cell(60, 9, "")
-            pdf.cell(0, 9, _ar(name), align="R")
-            pdf.ln(9)
-    else:
-        pdf.cell(0, 9, _ar("________________"), align="R")
-        pdf.ln(10)
-    pdf.ln(6)
-    row("الصف", "")
-    row("اسم المدرسة", "")
-    row("اسم المدرس", "")
-
-    pdf.set_y(255)
+    pdf.set_y(36)
     pdf.set_font("Ar", size=14)
-    pdf.cell(0, 10, _ar("العام الدراسي 2026 / 2027"), align="C")
+    pdf.set_text_color(0, 0, 0)
+    subj = cover.get("subject") or result.get("subject") or ""
+    pdf.cell(0, 9, _ar("مشروع بحثي في مادة " + str(subj)), align="C")
+    pdf.ln(16)
 
+    def label(text):
+        pdf.set_font("Ar", size=13)
+        pdf.set_text_color(180, 30, 30)
+        pdf.cell(0, 9, _ar(text), align="C")
+        pdf.ln(10)
+        pdf.set_text_color(0, 0, 0)
+
+    def value_line(text, size=15):
+        pdf.set_font("Ar", size=size)
+        pdf.set_text_color(0, 0, 0)
+        pdf.cell(0, 10, _ar(text), align="C")
+        pdf.ln(11)
+
+    label("الموضوع")
+    value_line(cover.get("title") or result.get("title") or "", 15)
+    pdf.ln(6)
+
+    label("اسم الطالب")
+    team = cover.get("team") or []
+    if team:
+        for name in team:
+            value_line(str(name).strip(), 15)
+    else:
+        value_line("________________", 15)
+    pdf.ln(6)
+
+    label("الصف")
+    value_line(cover.get("grade") or "ثانية ثانوي بكالوريا", 14)
+    pdf.ln(6)
+
+    label("اسم المدرسة")
+    value_line("________________", 14)
+    pdf.ln(6)
+
+    label("اسم المدرس")
+    value_line("________________", 14)
+
+    pdf.set_y(248)
+    pdf.set_font("Ar", size=13)
+    pdf.set_text_color(180, 30, 30)
+    pdf.cell(0, 10, _ar("العام الدراسي:"), align="C")
+    pdf.ln(11)
+    value_line(cover.get("academic_year") or "2026 / 2027", 14)
 
 def _section(pdf, title, body, new_page=True):
     if new_page:
