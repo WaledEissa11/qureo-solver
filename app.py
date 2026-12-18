@@ -349,7 +349,7 @@ def task_pdf(task_id):
             return jsonify({"error": "Not a research task"}), 400
     except Exception:
         return jsonify({"error": "Invalid task data"}), 400
-    template = (request.args.get("template") or "").strip().lower()
+    template = (request.args.get("template") or "ministry").strip().lower()
     try:
         if template == "ministry":
             try:
@@ -442,7 +442,7 @@ def library_variant_pdf(project_id, variant):
         return jsonify({"error": "Variant not found"}), 404
     try:
         result = _j.loads(f.read_text(encoding="utf-8"))
-        template = (request.args.get("template") or "").strip().lower()
+        template = (request.args.get("template") or "ministry").strip().lower()
         if template == "ministry":
             try:
                 from ministry_pdf import build_ministry_pdf_bytes

@@ -2,6 +2,7 @@
 يعتمد على fpdf2 + arabic_reshaper + bidi (نفس ما يستخدمه pdf_builder).
 مستقل عن pdf_builder لتفادي التعارضات.
 """
+import sys
 from pathlib import Path
 import arabic_reshaper
 from bidi.algorithm import get_display
@@ -22,6 +23,37 @@ _FONT_CANDIDATES = [
     str(Path.home() / ".fonts/Cairo-Regular.ttf"),
     str(Path.home() / ".fonts/Amiri-Regular.ttf"),
 ]
+
+
+# خطوط لاتينية احتياطية — NotoNaskhArabic مفيهوش حروف لاتينية ولا أرقام،
+# فكل رقم وكل DOI وكل اسم إنجليزي كان بيطلع فاضي في الـPDF.
+_LATIN_CANDIDATES = [
+    "/system/fonts/Roboto-Regular.ttf",
+    "/system/fonts/RobotoCondensed-Regular.ttf",
+    "/system/fonts/NotoSans-Regular.ttf",
+    "/system/fonts/DroidSans.ttf",
+    "/system/fonts/DroidSansFallback.ttf",
+    "/system/fonts/NotoSerif-Regular.ttf",
+    "/data/data/com.termux/files/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/data/data/com.termux/files/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/data/data/com.termux/files/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    str(Path(BASE_DIR) / "fonts/DejaVuSans.ttf"),
+    str(Path(BASE_DIR) / "static/fonts/DejaVuSans.ttf"),
+]
+
+
+def _find_latin_font():
+    """أول خط فيه حروف لاتينية وأرقام. بيرجع None لو مفيش — مش بيرمي."""
+    for f in _LATIN_CANDIDATES:
+        try:
+            if f and Path(f).exists() and Path(f).stat().st_size > 20000:
+                return f
+        except OSError:
+            continue
+    return None
 
 
 def _find_font():
@@ -114,6 +146,21 @@ class _MinistryPDF(FPDF):
         super().__init__(orientation="P", unit="mm", format="A4")
         self._font_path = font_path
         self.add_font("Ar", "", font_path)
+        # الخط العربي لوحده مش كفاية: NotoNaskhArabic مفيهوش أرقام ولا حروف
+        # لاتينية، فكل DOI وكل نسبة وكل اسم إنجليزي كان بيطبع فاضي.
+        latin_path = _find_latin_font()
+        self.latin_font = latin_path
+        if latin_path:
+            try:
+                self.add_font("Lt", "", latin_path)
+                self.set_fallback_fonts(["Lt"])
+            except Exception as exc:  # لازم يبان في اللوج، مش يتسكت عليه
+                self.latin_font = None
+                print(f"[ministry_pdf] خط لاتيني احتياطي فشل ({latin_path}): {exc}",
+                      file=sys.stderr)
+        else:
+            print("[ministry_pdf] تحذير: مفيش خط لاتيني على الجهاز — "
+                  "الأرقام والـDOI هتطلع فاضية في الـPDF", file=sys.stderr)
         self.set_auto_page_break(auto=True, margin=18)
         self._has_cover = False
 

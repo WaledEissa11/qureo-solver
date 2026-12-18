@@ -9,6 +9,7 @@ def _digit(value):
 
 
 def fix_list_numbering(text):
+    """يصلّح ترقيم القوايم: يوحّد الأرقام ويشيل رقم اتلزق بجملة ختامية."""
     if not isinstance(text, str) or not text:
         return text, 0
     lines = text.splitlines()
@@ -16,22 +17,26 @@ def fix_list_numbering(text):
     for i, line in enumerate(lines):
         match = _NUMBERED.match(line)
         if match:
-            numbered.append((i, match, _digit(match.group(2))))
+            numbered.append((i, match))
     if len(numbered) < 2:
         return text, 0
-    # A closing explanatory sentence that starts with "1." is not a list item.
-    valid = []
-    for pos, (idx, match, number) in enumerate(numbered):
+
+    valid, closing = [], []
+    for pos, (idx, match) in enumerate(numbered):
         body = match.group(4)
+        # جملة ختامية بتبدأ برقم مش عنصر في القايمة
         if pos and (len(body.split()) > 10 or re.search(r"[،؛]", body)):
+            closing.append((idx, match))
             continue
-        valid.append((idx, match, number))
+        valid.append((idx, match, _digit(match.group(2))))
+
     if len(valid) < 2:
         return text, 0
-    values = [x[2] for x in valid]
-    if values == list(range(1, len(values) + 1)):
-        return text, 0
+
     changed = 0
+    for idx, match in closing:
+        lines[idx] = match.group(4)
+        changed += 1
     for new_no, (idx, match, old_no) in enumerate(valid, 1):
         if old_no != new_no or match.group(2) != str(new_no):
             lines[idx] = f"{match.group(1)}{new_no}{match.group(3)} {match.group(4)}"
