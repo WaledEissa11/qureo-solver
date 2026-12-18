@@ -4,7 +4,7 @@
     if(document.getElementById('btnCompare'))return;
     var b=document.createElement('button');
     b.id='btnCompare';b.textContent='📊 مقارنة النسخ';
-    b.style.cssText='position:fixed;bottom:14px;right:14px;z-index:99999;padding:8px 14px;border-radius:12px;border:1px solid #0ea5e9;background:#082f49;color:#7dd3fc;font-size:13px;font-weight:700;cursor:pointer';
+    b.style.cssText='position:fixed;bottom:86px;right:12px;z-index:99999;padding:6px 12px;border-radius:12px;border:1px solid #0ea5e9;background:#082f49;color:#7dd3fc;font-size:13px;font-weight:700;cursor:pointer';
     b.onclick=open;document.body.appendChild(b);
   }
   async function open(){

@@ -19,7 +19,7 @@
     try { if (typeof toast === 'function') { toast(msg, type || 'info', ms || 3000); return; } } catch (e) {}
     var d = document.createElement('div');
     d.textContent = msg;
-    d.style.cssText = 'position:fixed;bottom:16px;left:16px;background:#111;color:#fff;padding:8px 14px;border-radius:8px;z-index:9999;font-size:13px;border:1px solid #333';
+    d.style.cssText = 'position:fixed;bottom:16px;left:16px;background:#111;color:#fff;padding:6px 12px;border-radius:8px;z-index:9999;font-size:13px;border:1px solid #333';
     document.body.appendChild(d);
     setTimeout(function(){ d.remove(); }, ms || 3000);
   }
@@ -230,7 +230,7 @@
     var b = document.createElement('button');
     b.id = 'btnLibrary';
     b.textContent = '📚 المكتبة';
-    b.style.cssText = 'position:fixed;bottom:14px;left:14px;z-index:9998;padding:8px 14px;border-radius:12px;border:1px solid #7c3aed;background:#1e1b4b;color:#ddd6fe;font-size:13px;font-weight:700;cursor:pointer';
+    b.style.cssText = 'position:fixed;bottom:86px;left:12px;z-index:9998;padding:6px 12px;border-radius:12px;border:1px solid #7c3aed;background:#1e1b4b;color:#ddd6fe;font-size:13px;font-weight:700;cursor:pointer';
     b.onclick = openLibraryModal;
     document.body.appendChild(b);
   }
