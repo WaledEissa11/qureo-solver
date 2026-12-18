@@ -91,7 +91,14 @@ def _apa_from_openalex(item):
         if nm:
             authors.append(nm)
     year = item.get("publication_year") or "n.d."
+    try:
+        if int(str(year)) > 2026:
+            return None
+    except (ValueError, TypeError):
+        pass
     src = (((item.get("primary_location") or {}).get("source") or {}).get("display_name") or "").strip()
+    if src and re.search(r"[\u0600-\u06FF]", title or "") and not re.search(r"[\u0600-\u06FF]", src):
+        src = ""
     head = ", ".join(authors) if authors else "بدون مؤلف"
     out = f"{head} ({year}). {title}."
     if src:
@@ -128,7 +135,14 @@ def _apa_from_crossref(item):
         if nm:
             authors.append(nm)
     year = ((item.get("issued", {}).get("date-parts") or [[None]])[0] or [None])[0] or "n.d."
+    try:
+        if int(str(year)) > 2026:
+            return None
+    except (ValueError, TypeError):
+        pass
     src = ((item.get("container-title") or [""])[0] or "").strip()
+    if src and re.search(r"[\u0600-\u06FF]", title or "") and not re.search(r"[\u0600-\u06FF]", src):
+        src = ""
     head = ", ".join(authors) if authors else "بدون مؤلف"
     out = f"{head} ({year}). {title}."
     if src:
