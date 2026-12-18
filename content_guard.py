@@ -53,3 +53,49 @@ def scan_document(master):
                 if issues:
                     fields[f"individual[{i}].key_points[{j}]"] = issues
     return fields
+
+
+# ---- فحص المراجع المكذوبة ----
+import re as _re_ref
+
+_FAKE_REF_PATTERNS = [
+    r"المؤلف\s*[,،]\s*\d{4}",
+    r"^\s*[-–—.,\s]+$",
+    r"\b12345\b",
+    r"\b67890\b",
+    r"10\.\d{4,}\.[0-9]{6,}",   # doi بدون slash (مش DOI صحيح)
+    r"10\.\d{4,}\.\d{4,}",       # نمط خاطئ
+]
+
+
+def check_fake_references(master):
+    """يرجّع قائمة بالمشاكل في المراجع (DOIs مكذوبة، اسم مؤلف placeholder، إلخ)."""
+    issues = []
+    if not isinstance(master, dict):
+        return issues
+    refs = master.get("references") or []
+    for i, r in enumerate(refs):
+        s = str(r).strip()
+        if not s:
+            issues.append({"idx": i, "reason": "reference empty"})
+            continue
+        if "المؤلف" in s and _re_ref.search(r"المؤلف\s*[,،]\s*\d{4}", s):
+            issues.append({"idx": i, "reason": "placeholder author (المؤلف)"})
+        if _re_ref.search(r"\b12345\b|\b67890\b", s):
+            issues.append({"idx": i, "reason": "sequential fake DOI"})
+        doi_m = _re_ref.search(r"10\.\d{4,9}[^\s/]+", s)
+        if doi_m and "/" not in doi_m.group(0):
+            issues.append({"idx": i, "reason": "malformed DOI (no slash)"})
+        # مرجع أقل من 30 حرف (بدون مؤلف/عنوان)
+        if len(s) < 30:
+            issues.append({"idx": i, "reason": "reference too short"})
+    # كمان: وجود (المؤلف، XXXX) في النص
+    for field in ("introduction", "conclusion", "practical_application"):
+        v = str(master.get(field) or "")
+        if _re_ref.search(r"المؤلف\s*[,،]\s*\d{4}", v):
+            issues.append({"field": field, "reason": "placeholder citation (المؤلف) in text"})
+    for i, sec in enumerate(master.get("individual_research") or []):
+        for p_ in (sec.get("paragraphs") or []):
+            if _re_ref.search(r"المؤلف\s*[,،]\s*\d{4}", str(p_)):
+                issues.append({"field": f"individual[{i}].paragraph", "reason": "placeholder citation (المؤلف)"})
+    return issues
