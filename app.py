@@ -533,7 +533,7 @@ def variants_score():
 
 @app.after_request
 def add_no_cache(resp):
-    if resp.mimetype == "text/html":
+    if resp.mimetype == "text/html" or request.path.startswith("/static/"):
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         resp.headers["Pragma"] = "no-cache"
         resp.headers["Expires"] = "0"
