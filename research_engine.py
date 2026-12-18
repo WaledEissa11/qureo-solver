@@ -100,14 +100,38 @@ class ResearchEngine:
             pass
 
     def generate_project(self, data, progress_cb=None, checkpoint_cb=None, resume=None):
-        """يولّد البحث. resume = حالة محفوظة من محاولة سابقة، بيكمّل منها."""
-        state = dict(resume or {})
+        """يولّد البحث، وبيعيد من الأول لو بوابة التسليم رفضت النتيجة.
+
+        resume = حالة محفوظة من محاولة سابقة، بيكمّل منها في المحاولة الأولى بس.
+        عدد الإعادات من QUREO_GATE_RETRIES (الافتراضي 2).
+        """
         try:
-            return self._generate_project(data, progress_cb, checkpoint_cb, state)
-        except QuotaExhausted as exc:
-            # الحالة بتروح مع الاستثناء عشان تتحفظ والبحث يكمّل بعدين
-            exc.state = state
-            raise
+            _max = int(os.getenv("QUREO_GATE_RETRIES", "2"))
+        except Exception:
+            _max = 2
+        _max = max(0, min(_max, 5))
+        result = None
+        for _attempt in range(_max + 1):
+            state = dict(resume or {}) if _attempt == 0 else {}
+            try:
+                result = self._generate_project(data, progress_cb, checkpoint_cb, state)
+            except QuotaExhausted as exc:
+                exc.state = state
+                raise
+            _gate = result.get("delivery_gate") or {}
+            _ok = bool(_gate.get("ok", True))
+            if _ok or _attempt >= _max:
+                if _attempt:
+                    result.setdefault("warnings", []).insert(
+                        0, "خلص بعد " + str(_attempt + 1) + " محاولات توليد.")
+                return result
+            if progress_cb:
+                try:
+                    progress_cb(0, 1, "البوابة رفضت المحاولة " + str(_attempt + 1)
+                                + " — إعادة التوليد من الأول...")
+                except Exception:
+                    pass
+        return result
 
     def _generate_project(self, data, progress_cb, checkpoint_cb, state):
         def emit(step, total, msg):
@@ -185,6 +209,23 @@ class ResearchEngine:
         cur = 0
         emit(cur, total_steps, "بدء إعداد الهيكل العام...")
 
+        # ---- المراجع الحقيقية بتتجاب قبل الكتابة، عشان الإحالات تطابق القايمة ----
+        _real_refs = []
+        try:
+            import sources as _sources
+            if os.getenv("QUREO_REAL_SOURCES", "1") != "0":
+                emit(cur, total_steps, "جلب مراجع حقيقية من قواعد بيانات...")
+                _real_refs = _sources.find_references(title, subject=subject, limit=5)
+        except Exception as _e:
+            warnings.append(f"تعذر جلب المراجع الحقيقية قبل الكتابة ({_e}).")
+        _refs_block = ""
+        if _real_refs:
+            _refs_block = ("\n\nالمراجع المسموحة — استشهد بدي بس، بصيغة (المؤلف، السنة):\n"
+                           + "\n".join(f"- {r}" for r in _real_refs)
+                           + "\nممنوع أي مرجع تاني، وممنوع أي إحالة لاسم مش في القايمة دي.\n")
+            warnings.append(f"اتجابت {len(_real_refs)} مراجع حقيقية قبل الكتابة، والنموذج ملزم يستشهد بيها بس.")
+        self._refs_block = _refs_block
+
         master_prompt = f"""أنت مصمم مشروعات بحثية معتمد لنظام البكالوريا المصرية (الصف الثاني الثانوي 2026/2027).
 المعطيات: العنوان: {title} | المادة: {subject} | اللغة: {lang} | النمط: {mode}{_vhint}
 الفريق: {json.dumps(team, ensure_ascii=False)} | الأسئلة الفرعية: {json.dumps(qs, ensure_ascii=False)}
@@ -205,7 +246,7 @@ class ResearchEngine:
 - ممنوع تبدأ الفقرة بتعريف المصطلح ثم سرد خصائصه؛ ابدأ بموقف أو سؤال أو رقم.
 - ممنوع تكرار الفكرة نفسها بصياغتين، وممنوع جملة تلخّص اللي قلته قبلها.
 - ممنوع تعداد نقطي داخل المقدمة أو الخلاصة أو فقرات البحث الفردي — نثر متصل فقط.
-- استخدم أرقامًا وأمثلة محلية (مصر) لما يناسب السياق بدل العموميات.
+- استخدم أمثلة محلية (مصر) نوعية بدون أرقام إحصائية.
 
 ملاحظة خاصة (مادة علمية — مكس تجربة عملية + بحث أكاديمي):
 - اجعل حقل practical_application ورقة تجربة عملية كاملة (500-700 كلمة) بالترتيب: 1. العنوان الكامل، 2. يعني إيه المشروع ببساطة (عامية مصرية + مثال بيت)، 3. سؤال البحث، 4. الفرضية (نقاط)، 5. الأدوات (أدوات بيت بسيطة + "كلها موجودة في البيت")، 6. المتغيرات (المستقل / التابع / الثابتة)، 7. خطوات التجربة مرقمة، 8. جدول النتائج (اتركه فاضي للطالب على شكل أسطر: | ______ | ______ | ______ | مع ملاحظة "الطالب يملأ الجدول بعد التجربة")، 9. التفسير العلمي والمعادلة، 10. 5 أسئلة متوقعة من المعلم بإجابات مختصرة.
@@ -238,7 +279,7 @@ class ResearchEngine:
 أرجع JSON صالح فقط:
 {{"title":"{title}","subject":"{subject}","language":"{lang}","theme_color":"{color}","main_question":"سؤال البحث الرئيسي للفريق كله (سؤال واحد يجمع كل الأسئلة الفرعية)",
 "ai_disclosure":"تم استخدام أدوات الذكاء الاصطناعي للمساعدة في البحث والتنظيم وفق ضوابط وزارة التربية والتعليم، مع فهم الطلاب الكامل ومراجعتهم وعدم النقل الحرفي.",
-"cover":{{"ministry":"وزارة التربية والتعليم والتعليم الفني","directorate":"الإدارة التعليمية والمدرسة الثانوية","grade":"الصف الثاني الثانوي - نظام البكالوريا","academic_year":"2026 / 2027","subject":"{subject}","title":"{title}","team":{json.dumps(team, ensure_ascii=False)},"supervisor":"تحت إشراف معلم المادة"}},
+"cover":{{"ministry":"وزارة التربية والتعليم والتعليم الفني","directorate":"","grade":"الصف الثاني الثانوي - نظام البكالوريا","academic_year":"2026 / 2027","subject":"{subject}","title":"{title}","team":{json.dumps(team, ensure_ascii=False)},"supervisor":""}},
 "index":["الغلاف","الفهرس","المقدمة المشتركة","الأبحاث الفردية للطلاب","التطبيق العملي","الخلاصة والنتائج والتوصيات","المراجع وإقرار الذكاء الاصطناعي"],
 "introduction":"مقدمة فعلية عن موضوع البحث (380-450 كلمة): أهمية الموضوع بأرقام وأمثلة، سؤال البحث الرئيسي، الإشكالية، خطة موجزة — ممنوع وصف لما ستحتويه المقدمة.",
 "conclusion":"خلاصة فعلية بالنتائج والتوصيات (380-450 كلمة): إجابات محددة على سؤال البحث بالأرقام، توصيات قابلة للتنفيذ — ممنوع وصف لما ستكون عليه الخلاصة.",
@@ -387,6 +428,22 @@ class ResearchEngine:
             self._checkpoint(checkpoint_cb, state, "expand")
 
         # ---- فحص الوصول للمصادر: نجاح HTTP لا يثبت أن المحتوى يدعم الادعاء ----
+        # ---- مراجع حقيقية من قواعد بيانات، بدل اللي النموذج اخترعه ----
+        # QUREO_REAL_SOURCES=0 بيقفلها (للتستات أو لو الخدمة واقعة)
+        try:
+            import sources as _sources
+            _real = _real_refs or ([] if os.getenv("QUREO_REAL_SOURCES", "1") == "0" else _sources.find_references(
+                master.get("title") or data.get("title") or "",
+                subject=data.get("subject") or "", limit=5))
+            if _real:
+                master["references"] = _real
+                warnings.append(
+                    f"المراجع اتجابت من قواعد بيانات حقيقية ({len(_real)} مرجع بـ DOI) مش من النموذج.")
+            else:
+                warnings.append("مفيش مراجع حقيقية اتلاقت للموضوع ده — راجع القايمة بنفسك.")
+        except Exception as _e:
+            warnings.append(f"تعذر جلب المراجع الحقيقية ({_e}) — المراجع الحالية غير متحقق منها.")
+
         _check_sources = str(_spec_context().get("check_sources", "1")) != "0"
         master["references"] = dedupe(master.get("references") or [])
         if _check_sources:
@@ -480,6 +537,11 @@ class ResearchEngine:
         for _sec in master.get("individual_research") or []:
             _sec["heading"] = title
         master["text_fix_changes"] = fix_paper_lists(master)
+        try:
+            from text_fix import fix_stray_english as _fix_eng
+            master["text_fix_changes"] += _fix_eng(master)
+        except Exception:
+            pass
 
         spec_result = research_spec.check(master, ctx=_spec_context())
         master["spec_check"] = spec_result
@@ -645,7 +707,7 @@ class ResearchEngine:
             _science_angle = "⚠️ زاوية علمية إلزامية: " + _sci_angles[(idx - 1) % 4]
         prompt = f"""اكتب البحث الفردي للطالب رقم {idx} في مشروع البكالوريا المصرية.
 المشروع: {title} | المادة: {subject} | اللغة: {lang}
-الطالب: {student} | سؤاله الفرعي: {question}{_iv}{_angle_hint}
+الطالب: {student} | سؤاله الفرعي: {question}{getattr(self, "_refs_block", "")}{_iv}{_angle_hint}
 
 {_science_angle}
 المطلوب: بحث فردي لا يقل عن {_t} كلمة فعلياً (يفضل {_t + 50}-{_t + 150} كلمة) — {_paras} فقرات، كل فقرة {_per}-{_per + 30} كلمة + 4-5 نقاط أساسية.
@@ -659,8 +721,13 @@ class ResearchEngine:
 - ممنوع تعداد نقطي داخل المقدمة أو الخلاصة أو فقرات البحث الفردي — نثر متصل فقط.
 - استخدم أرقامًا وأمثلة محلية (مصر) لما يناسب السياق بدل العموميات.
 
+قاعدة الأرقام (الأفضل بدون رقم):
+- ممنوع أي رقم إحصائي (نسبة مئوية، عدد، تاريخ محدد) بدون ذكر مصدره الرسمي بالاسم.
+- لو مش متأكد من الرقم ومصدره: احذفه واستخدم وصف نوعي.
+- التحليل النوعي بلا أرقام أفضل من رقم ملفق.
+
 قواعد المراجع: 5-6 مراجع حقيقية موجودة فعلًا بصيغة APA 7، وكل مرجع لازم ينتهي بـ DOI حقيقي أو رابط يعمل.
-ممنوع اختراع مرجع أو رابط. الاقتباس داخل النص بصيغة (المؤلف، السنة) ولازم يطابق قائمة المراجع.
+ممنوع اختراع مرجع أو رابط. الاقتباس داخل النص بصيغة (المؤلف، السنة) ولازم يطابق قائمة المراجع.{getattr(self, "_refs_block", "")}
 
 أرجع JSON فقط:
 {{"student_name":"{student}","question":"{question}","heading":"عنوان البحث الفردي","role":"دور الطالب في الفريق (مثال: جمع المصادر وتحليل الاستبيان)","executed_part":"الجزء اللي الطالب نفذه بنفسه بالتفصيل","paragraphs":[{_para_example}],"key_points":["نقطة 1","نقطة 2","نقطة 3","نقطة 4"]}}"""
