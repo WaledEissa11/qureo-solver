@@ -104,7 +104,7 @@ def build_docx_bytes(data):
     _flags = data.get("reference_flags") or []
     if _flags:
         _v = sum(1 for f in _flags if f == "verified")
-        paras.append(_para(f"المراجع المتحقق منها: {_v} • محتاجة مراجعة: {len(_flags) - _v}",
+        paras.append(_para(f"روابط المصادر اللي اتفتحت آليًا: {_v} من {len(_flags)} — الباقي افتحه بنفسك قبل التسليم",
                            size=20, color="64748B"))
     for i, ref in enumerate(data.get("references") or [], 1):
         _mark = "  (محتاج مراجعة)" if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""

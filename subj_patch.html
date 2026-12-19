@@ -1,0 +1,56 @@
+<style id="mrwl-subj-css">
+#mrwl-subj-btn{width:100%;background:#0b1220;border:1px solid #0ea5e9;border-radius:12px;padding:11px 36px 11px 13px;color:#e9c46a;font-size:14px;font-weight:800;text-align:right;position:relative;cursor:pointer;font-family:inherit}
+#mrwl-subj-btn:after{content:"";position:absolute;left:12px;top:50%;width:8px;height:8px;border-left:2px solid #9cc3ff;border-bottom:2px solid #9cc3ff;transform:translateY(-70%) rotate(-45deg)}
+#rSubject{display:none!important}
+#mrwl-subj-sheet{position:fixed;inset:0;z-index:10050;background:rgba(3,10,25,.72);display:none;align-items:flex-end;justify-content:center}
+#mrwl-subj-sheet.on{display:flex}
+#mrwl-subj-panel{width:100%;max-width:560px;max-height:86vh;overflow:auto;background:#0b1220;border:1px solid #0ea5e9;border-radius:18px 18px 0 0;padding:8px 0 16px}
+.mrwl-sg{color:#38bdf8;font-size:12px;font-weight:800;padding:14px 16px 6px}
+.mrwl-so{display:flex;align-items:center;gap:10px;padding:13px 16px;color:#e9c46a;font-size:14.5px;border-bottom:1px solid rgba(47,111,208,.28);cursor:pointer}
+.mrwl-so:active{background:#14304f}
+.mrwl-so .dot{width:18px;height:18px;border-radius:50%;border:2px solid #4b7fc4;flex:0 0 auto;position:relative}
+.mrwl-so.sel .dot{border-color:#3b82f6}
+.mrwl-so.sel .dot:after{content:"";position:absolute;inset:3px;border-radius:50%;background:#3b82f6}
+.mrwl-so.sel{color:#f5d78e;font-weight:800;background:#14304f}
+</style>
+<script>
+(function(){
+function build(){
+ var sel=document.getElementById('rSubject');
+ if(!sel||document.getElementById('mrwl-subj-btn'))return;
+ var btn=document.createElement('button');
+ btn.type='button';btn.id='mrwl-subj-btn';btn.textContent=sel.value;
+ sel.parentNode.insertBefore(btn,sel);
+ var sheet=document.createElement('div');sheet.id='mrwl-subj-sheet';
+ var panel=document.createElement('div');panel.id='mrwl-subj-panel';sheet.appendChild(panel);
+ document.body.appendChild(sheet);
+ function row(o){
+  var d=document.createElement('div');d.className='mrwl-so'+(o.value===sel.value?' sel':'');
+  var dot=document.createElement('span');dot.className='dot';
+  var t=document.createElement('span');t.textContent=o.textContent;
+  d.appendChild(dot);d.appendChild(t);
+  d.addEventListener('click',function(){
+   sel.value=o.value;
+   sel.dispatchEvent(new Event('change',{bubbles:true}));
+   btn.textContent=o.value;
+   sheet.classList.remove('on');
+  });
+  panel.appendChild(d);
+ }
+ function render(){
+  panel.innerHTML='';
+  Array.prototype.forEach.call(sel.children,function(node){
+   if(node.tagName==='OPTGROUP'){
+    var h=document.createElement('div');h.className='mrwl-sg';h.textContent=node.label;panel.appendChild(h);
+    Array.prototype.forEach.call(node.children,function(o){row(o);});
+   } else if(node.tagName==='OPTION'){ row(node); }
+  });
+ }
+ btn.addEventListener('click',function(){render();sheet.classList.add('on');});
+ sheet.addEventListener('click',function(e){if(e.target===sheet)sheet.classList.remove('on');});
+ sel.addEventListener('change',function(){btn.textContent=sel.value;});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',build);else build();
+setTimeout(build,600);
+})();
+</script>

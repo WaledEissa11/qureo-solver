@@ -49,7 +49,10 @@
       '<option value="1" selected>1 (الأسرع)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5 (يستهلك الحصة)</option>' +
       '</select>';
     if (teamCountEl && teamCountEl.parentNode) {
-      teamCountEl.parentNode.insertBefore(wrap, teamCountEl.nextSibling);
+      // تحت صف "عدد الطلاب" بالكامل، مش جواه — كان بيلخبط الصف على الموبايل
+      var row = teamCountEl.parentNode;
+      if (row.parentNode) row.parentNode.insertBefore(wrap, row.nextSibling);
+      else row.insertBefore(wrap, teamCountEl.nextSibling);
     } else {
       var t = document.getElementById('rTitle');
       if (t && t.parentNode) t.parentNode.insertBefore(wrap, t.parentNode.firstChild);

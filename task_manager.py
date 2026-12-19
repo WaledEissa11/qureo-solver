@@ -1,11 +1,13 @@
 """task_manager.py — إدارة المهام + thread آمن + تقدم حي."""
 import json
+import os
+import re
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 
-from database import get_db
+from database import get_db, task_label
 
 TASK_LOCK = threading.RLock()
 STOP_EVENTS = {}
@@ -20,6 +22,25 @@ QUOTA_WAIT_BASE = 60          # أقل انتظار بين محاولتين (ث�
 QUOTA_WAIT_CAP = 1800         # أقصى انتظار (نص ساعة)
 RESUME_TIMERS = {}
 
+# أي مفتاح ممكن يوصل للّوج أو لحقل error لازم يتشطب قبل التخزين —
+# task_logs و/api/tasks بيرجعوا للمتصفح، وممكن حد يبعت اللوج لحد تاني.
+_SECRET_PATTERNS = [
+    (re.compile(r"(?i)([?&](?:key|api_key|apikey|token)=)[^&\s'\"]+"), r"\1***"),
+    (re.compile(r"AIza[0-9A-Za-z_\-]{20,}"), "***"),
+    (re.compile(r"\b(?:sk|gsk)[-_][A-Za-z0-9_\-]{16,}"), "***"),
+    (re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{12,}"), "Bearer ***"),
+]
+
+
+def redact(text):
+    """يشيل أي مفتاح/توكن من نص قبل ما يتخزن أو يترجع."""
+    if text is None:
+        return None
+    s = str(text)
+    for pat, rep in _SECRET_PATTERNS:
+        s = pat.sub(rep, s)
+    return s
+
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -28,12 +49,14 @@ def now():
 def create_task(initial_data=None):
     task_id = uuid.uuid4().hex[:12]
     ts = now()
-    cp = json.dumps(initial_data if initial_data else {}, ensure_ascii=False)
+    data = initial_data if initial_data else {}
+    cp = json.dumps(data, ensure_ascii=False)
+    kind, title = task_label(data)
     with get_db() as db:
         db.execute(
-            "INSERT INTO tasks (id, status, progress, created_at, updated_at, error, checkpoint_data) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (task_id, "created", 0, ts, ts, None, cp),
+            "INSERT INTO tasks (id, status, progress, created_at, updated_at, error, "
+            "checkpoint_data, kind, title, author) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (task_id, "created", 0, ts, ts, None, cp, kind, title, str(data.get("author") or "").strip()[:80]),
         )
     return task_id
 
@@ -45,32 +68,41 @@ def add_log(task_id, message):
             raise ValueError("Task not found")
         db.execute(
             "INSERT INTO task_logs (task_id, message, created_at) VALUES (?, ?, ?)",
-            (task_id, str(message), now()),
+            (task_id, redact(message), now()),
         )
 
 
 def update_task(task_id, status=None, progress=None, error=None):
+    """بيحدّث الأعمدة المطلوبة بس.
+
+    مش بيقرأ الصف ويكتبه تاني: تحديث التقدم كان ممكن يرجّع الحالة لـrunning
+    لو المستخدم داس إيقاف في نفس اللحظة.
+    """
     if status is not None and status not in VALID_STATUSES:
         raise ValueError("Invalid status")
+    if progress is not None and not 0 <= progress <= 100:
+        raise ValueError("Progress must be 0-100")
+    sets, args = ["updated_at=?"], [now()]
+    if status is not None:
+        sets.append("status=?")
+        args.append(status)
+        if status == "running":
+            sets.append("started_at=COALESCE(started_at, ?)")
+            args.append(now())
+        if status in TERMINAL_STATUSES:
+            sets.append("finished_at=?")
+            args.append(now())
+    if progress is not None:
+        sets.append("progress=?")
+        args.append(progress)
+    if error is not None:
+        sets.append("error=?")
+        args.append(redact(error))
     with get_db() as db:
-        task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-        if not task:
+        cur = db.execute(f"UPDATE tasks SET {', '.join(sets)} WHERE id=?",
+                         (*args, task_id))
+        if cur.rowcount == 0:
             raise ValueError("Task not found")
-        new_status = status if status is not None else task["status"]
-        new_progress = progress if progress is not None else task["progress"]
-        new_error = error if error is not None else task["error"]
-        if not 0 <= new_progress <= 100:
-            raise ValueError("Progress must be 0-100")
-        started_at = task["started_at"]
-        finished_at = task["finished_at"]
-        if new_status == "running" and started_at is None:
-            started_at = now()
-        if new_status in TERMINAL_STATUSES:
-            finished_at = now()
-        db.execute(
-            "UPDATE tasks SET status=?, progress=?, updated_at=?, error=?, started_at=?, finished_at=? WHERE id=?",
-            (new_status, new_progress, now(), new_error, started_at, finished_at, task_id),
-        )
 
 
 def save_checkpoint(task_id, checkpoint, data=None, progress=None):
@@ -128,6 +160,9 @@ def _ai_worker(task_id, stop_event):
         if not task:
             raise ValueError("Task not found")
         task_data = json.loads(task["checkpoint_data"]) if task["checkpoint_data"] else {}
+        # بعد أول checkpoint، task_data بقت wrapper فيه original_data وstate.
+        # original لازم يتعرّف قبل أي فرع — مش جوه فرع الأبحاث بس.
+        original = task_data.get("original_data") or task_data
         add_log(task_id, "بدء الاتصال بمحرك الذكاء الاصطناعي...")
         if stop_event.is_set():
             update_task(task_id, status="stopped")
@@ -148,7 +183,6 @@ def _ai_worker(task_id, stop_event):
                 add_log(task_id, msg)
 
             resume_state = task_data.get("state") or None
-            original = task_data.get("original_data") or task_data
             resume_attempts = int(task_data.get("resume_attempts") or 0)
 
             def checkpoint_cb(state_now):
@@ -163,7 +197,7 @@ def _ai_worker(task_id, stop_event):
 
             try:
                 result = engine.generate_project(
-                    task_data, progress_cb=progress_cb,
+                    original, progress_cb=progress_cb,
                     checkpoint_cb=checkpoint_cb, resume=resume_state)
             except QuotaExhausted as exc:
                 # مش فشل: بنحفظ الحالة ونسيبه يرجع لوحده
@@ -172,9 +206,9 @@ def _ai_worker(task_id, stop_event):
         else:
             from ai_engine import AIEngine
             result = AIEngine().analyze_and_solve(
-                instructions=task_data.get("instructions", ""),
-                current_code=task_data.get("current_code", ""),
-                language_hint=task_data.get("language_hint", "auto"),
+                instructions=original.get("instructions", ""),
+                current_code=original.get("current_code", ""),
+                language_hint=original.get("language_hint", "auto"),
             )
 
         if stop_event.is_set():
@@ -190,6 +224,19 @@ def _ai_worker(task_id, stop_event):
             progress=100,
         )
         update_task(task_id, status="completed", progress=100)
+        try:
+            import urllib.request as _u
+            _cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tg_notify")
+            _p = open(_cfg, encoding="utf-8").read().split()
+            _d = original or {}
+            _m = "MARWAL " + chr(0x2705) + " " + str(_d.get("title") or "")
+            if _d.get("author"):
+                _m += " " + chr(0x2014) + " by " + str(_d.get("author"))
+            _q = json.dumps({"chat_id": _p[1], "text": _m}).encode()
+            _rq = _u.Request("https://api.telegram.org/bot" + _p[0] + "/sendMessage", data=_q, headers={"Content-Type": "application/json"})
+            threading.Thread(target=lambda: _u.urlopen(_rq, timeout=10).read(), daemon=True).start()
+        except Exception:
+            pass
         add_log(task_id, "اكتملت المهمة بنجاح.")
     except Exception as exc:
         try:
@@ -197,7 +244,7 @@ def _ai_worker(task_id, stop_event):
                 update_task(task_id, status="stopped")
                 add_log(task_id, "تم إيقاف المهمة بناءً على طلب المستخدم.")
             else:
-                detail = str(exc)
+                detail = redact(exc)
                 headline = detail.split("||")[0].strip()
                 update_task(task_id, status="failed", error=headline or detail)
                 add_log(task_id, f"فشل التنفيذ: {detail}")
@@ -222,9 +269,11 @@ def _ai_worker(task_id, stop_event):
 
 def quota_wait_seconds(exc, attempt):
     """قد إيه نستنى قبل ما نجرب تاني — بيحترم Retry-After ويكبر تدريجياً."""
-    asked = getattr(exc, "retry_after", None)
-    base = float(asked) if asked else float(QUOTA_WAIT_BASE)
-    base = max(float(QUOTA_WAIT_BASE) * 0.5, base)
+    try:
+        asked = float(getattr(exc, "retry_after", None) or 0)
+    except (TypeError, ValueError):
+        asked = 0.0  # المزوّد رجّع Retry-After نص مش رقم
+    base = max(float(QUOTA_WAIT_BASE) * 0.5, asked if asked > 0 else float(QUOTA_WAIT_BASE))
     return min(float(QUOTA_WAIT_CAP), base * (2 ** max(0, int(attempt))))
 
 
@@ -243,19 +292,19 @@ def _park_for_quota(task_id, original_data, exc, attempts_done):
         )
     except Exception:
         pass
-    message = (f"الحصة المجانية خلصت عند كل المزوّدين. البحث محفوظ عند آخر قسم خلص "
-               f"({done} أبحاث فردية). هيكمّل لوحده بعد {int(wait)} ثانية.")
+    auto = resume_attempts <= MAX_AUTO_RESUMES
+    message = (
+        f"الحصة المجانية خلصت عند كل المزوّدين. البحث محفوظ عند آخر قسم خلص "
+        f"({done} أبحاث فردية). "
+        + (f"هيكمّل لوحده بعد {int(wait)} ثانية." if auto else
+           f"وصلنا حد المحاولات التلقائية ({MAX_AUTO_RESUMES}). اضغط استئناف لما الحصة ترجع.")
+    )
     try:
         update_task(task_id, status="interrupted", error=message)
         add_log(task_id, message)
     except Exception:
         pass
-    if resume_attempts > MAX_AUTO_RESUMES:
-        try:
-            add_log(task_id, f"وصلنا {MAX_AUTO_RESUMES} محاولات تلقائية. "
-                             "اضغط استئناف لما حصة المزوّد ترجع.")
-        except Exception:
-            pass
+    if not auto:
         return
     _schedule_resume(task_id, wait)
 
@@ -301,15 +350,41 @@ def schedule_pending_resumes():
         retry_at = data.get("retry_at")
         if not retry_at:
             continue
+        # السقف لازم يتطبّق هنا كمان، وإلا كل إعادة تشغيل بتفتح محاولات جديدة.
+        try:
+            if int(data.get("resume_attempts") or 0) > MAX_AUTO_RESUMES:
+                continue
+        except (TypeError, ValueError):
+            continue
         _schedule_resume(row["id"], max(1.0, float(retry_at) - time.time()))
         scheduled.append(row["id"])
     return scheduled
+
+
+# سقف المهام المتزامنة. على تليفون (Termux) كل مهمة = thread + نداء شبكة
+# لمزوّد AI. من غير سقف، عشر مهام في نفس الوقت بيخلصوا الكوتة ويعلّقوا الجهاز.
+MAX_CONCURRENT_TASKS = int(os.getenv("QUREO_MAX_TASKS", "2"))
+
+
+def _running_count():
+    with get_db() as db:
+        row = db.execute(
+            "SELECT COUNT(*) AS n FROM tasks WHERE status IN ('running','stopping')"
+        ).fetchone()
+    return int(row["n"] or 0) if row else 0
 
 
 def _launch_task(task_id):
     with TASK_LOCK:
         if task_id in RUNNING_THREADS:
             return False
+        with get_db() as _db:
+            _st = _db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
+        _resuming = bool(_st) and _st["status"] in {"interrupted", "stopped"}
+        if not _resuming and _running_count() >= MAX_CONCURRENT_TASKS:
+            raise RuntimeError(
+                f"في {MAX_CONCURRENT_TASKS} مهام شغالة بالفعل. استنى واحدة تخلص "
+                f"أو قف واحدة الأول.")
         with get_db() as db:
             task = db.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if not task:
@@ -334,7 +409,7 @@ def _launch_task(task_id):
         except Exception as exc:
             STOP_EVENTS.pop(task_id, None)
             RUNNING_THREADS.pop(task_id, None)
-            update_task(task_id, status="failed", error=str(exc))
+            update_task(task_id, status="failed", error=redact(exc))
             raise
         return True
 
@@ -372,6 +447,19 @@ def recover_interrupted_tasks():
     return recovered
 
 
+def _clear_retry(task_id):
+    """يشيل retry_at من الـcheckpoint — وإلا أول restart بيرجّع المهمة تشتغل."""
+    task = get_task(task_id)
+    try:
+        data = json.loads((task or {}).get("checkpoint_data") or "{}")
+    except Exception:
+        return
+    if data.pop("retry_at", None) is not None:
+        with get_db() as db:
+            db.execute("UPDATE tasks SET checkpoint_data=? WHERE id=?",
+                       (json.dumps(data, ensure_ascii=False), task_id))
+
+
 def stop_task(task_id):
     with TASK_LOCK:
         timer = RESUME_TIMERS.pop(task_id, None)
@@ -381,12 +469,20 @@ def stop_task(task_id):
             except Exception:
                 pass
         event = STOP_EVENTS.get(task_id)
-        if event is None:
-            return False
-        task = get_task(task_id)
-        if not task or task["status"] != "running":
-            return False
-        update_task(task_id, status="stopping")
-        add_log(task_id, "تم استلام طلب الإيقاف.")
-        event.set()
-        return True
+    task = get_task(task_id)
+    if not task:
+        return False
+    if event is None:
+        # مهمة معلّقة على الحصة: مفيش thread يوقف، فبنلغي الاستئناف ونقفلها.
+        if task["status"] == "interrupted":
+            _clear_retry(task_id)
+            update_task(task_id, status="stopped")
+            add_log(task_id, "تم إيقاف المهمة المعلّقة وإلغاء الاستئناف التلقائي.")
+            return True
+        return False
+    if task["status"] != "running":
+        return False
+    update_task(task_id, status="stopping")
+    add_log(task_id, "تم استلام طلب الإيقاف.")
+    event.set()
+    return True

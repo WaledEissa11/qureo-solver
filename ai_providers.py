@@ -53,6 +53,8 @@ ERROR_HINTS = (
     ("timeout", "الموديل اتأخر في الرد — جرّب تاني"),
     ("timed out", "الموديل اتأخر في الرد — جرّب تاني"),
     ("connection", "مفيش اتصال بالنت — اتأكد من الشبكة وجرّب تاني"),
+    ("rate-limited", "الموديل مشغول دلوقتي (حد الاستخدام) — جرّب بعد دقيقة"),
+    ("cooldown", "المفاتيح في فترة انتظار — جرّب بعد دقيقة"),
 )
 
 
@@ -75,10 +77,18 @@ def model_status_hint(status):
 
 
 def friendly_error(message):
-    """Translate a provider error into one Arabic line the student can act on."""
-    low = str(message or "").lower()
+    """Translate a provider error into one Arabic line the student can act on.
+
+    أكواد الحالة لازم تتطابق كـ"HTTP 401" — البحث عن "401" في النص كله كان
+    بيطابق حجم الطلب (14290 بايت) فيطلّع رسالة غلط خالص.
+    """
+    text = str(message or "")
+    low = text.lower()
     for needle, hint in ERROR_HINTS:
-        if needle in low:
+        if needle.isdigit():
+            if re.search(rf"HTTP\s*{needle}\b", text):
+                return hint
+        elif needle in low:
             return hint
     return ""
 
@@ -265,6 +275,20 @@ def vendor_message(resp):
     return ""
 
 
+_SECRET_RE = re.compile(r"(?i)(key|token|secret|password)=([^&\s\"']+)")
+
+
+def redact(value):
+    """بيشيل أي مفتاح من نص قبل ما يتكتب في اللوج.
+
+    المزوّدين بيرجّعوا ساعات الـURL أو جسم الخطأ جوّاه ?key=... — ولو اتكتب
+    زي ما هو في logs/ai_errors.log، أي حد يشوف اللوج يشوف المفتاح.
+    """
+    if not isinstance(value, str):
+        return value
+    return _SECRET_RE.sub(r"\1=***", value)
+
+
 def log_failure(provider, model, status, size, body, extra=None):
     """كل فشل بيتكتب في logs/ai_errors.log بجسم الرد الخام كامل."""
     if not LOG_DIR:
@@ -272,16 +296,22 @@ def log_failure(provider, model, status, size, body, extra=None):
     try:
         path = Path(LOG_DIR) / ERROR_LOG_NAME
         path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if path.exists() and path.stat().st_size > 5_000_000:
+                path.replace(path.with_suffix(".log.1"))
+        except OSError:
+            pass
         record = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "provider": provider,
             "model": model,
             "status": status,
             "payload_bytes": size,
-            "body": (body or "")[:BODY_IN_LOG],
+            "body": redact((body or "")[:BODY_IN_LOG]),
             "body_length": len(body or ""),
         }
-        record.update(extra or {})
+        for k, v in (extra or {}).items():
+            record[k] = redact(v) if isinstance(v, str) else v
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
         return str(path)
@@ -456,6 +486,11 @@ class BaseProvider:
                                       payload_bytes=size)
 
 
+# كل ResearchEngine بيعمل مزوّدين جداد. لو الـcooldown محلي لكل واحد، مفتاح
+# اترفض في مهمة هيتجرّب تاني من الأول في مهمة موازية. فبيبقى مشترك.
+_SHARED_KEY_COOLDOWN = {}
+
+
 class GeminiProvider(BaseProvider):
     name = "gemini"
 
@@ -476,7 +511,7 @@ class GeminiProvider(BaseProvider):
                 keys.append(extra)
         self.api_keys = keys
         self.api_key = keys[0] if keys else None
-        self._key_cooldown = {}
+        self._key_cooldown = _SHARED_KEY_COOLDOWN
         self.model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
         self.timeout = int(os.getenv("GEMINI_TIMEOUT", "90"))
         self.max_retries = 2
@@ -601,7 +636,7 @@ class GroqProvider(BaseProvider):
                 keys.append(extra)
         self.api_keys = keys
         self.api_key = keys[0] if keys else None
-        self._key_cooldown = {}
+        self._key_cooldown = _SHARED_KEY_COOLDOWN
         self.model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
         self.url = "https://api.groq.com/openai/v1/chat/completions"
         self.timeout = 60
@@ -811,11 +846,19 @@ class AIChain:
             self._rate_rounds = DEFAULT_RATE_ROUNDS
         self.providers = []
         for name in order_list:
-            if name in registry:
+            if name not in registry:
+                continue
+            try:
                 p = registry[name]()
-                p.pacer = self._pacer
-                if p.available():
-                    self.providers.append(p)
+            except Exception as exc:
+                # إعداد غلط في مزوّد واحد (زي GROQ_REASONING_EFFORT) كان
+                # بيقتل السلسلة كلها — حتى Gemini السليم.
+                log_failure(name, "", None, None, "",
+                            {"kind": "init_failed", "error": redact(str(exc))})
+                continue
+            p.pacer = self._pacer
+            if p.available():
+                self.providers.append(p)
 
     def available_providers(self):
         return [p.name for p in self.providers]

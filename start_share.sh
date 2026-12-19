@@ -1,5 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
-cd ~/qureo_solver_v6
+cd "$(dirname "$0")" || exit 1   # يشتغل من أي مجلد المشروع فيه
 termux-wake-lock 2>/dev/null || true
 pkill -f "python app.py" 2>/dev/null
 sleep 1

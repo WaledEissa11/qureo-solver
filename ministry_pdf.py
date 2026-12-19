@@ -2,6 +2,9 @@
 يعتمد على fpdf2 + arabic_reshaper + bidi (نفس ما يستخدمه pdf_builder).
 مستقل عن pdf_builder لتفادي التعارضات.
 """
+import math
+import re
+import sys
 from pathlib import Path
 import arabic_reshaper
 from bidi.algorithm import get_display
@@ -24,6 +27,37 @@ _FONT_CANDIDATES = [
 ]
 
 
+# خطوط لاتينية احتياطية — NotoNaskhArabic مفيهوش حروف لاتينية ولا أرقام،
+# فكل رقم وكل DOI وكل اسم إنجليزي كان بيطلع فاضي في الـPDF.
+_LATIN_CANDIDATES = [
+    "/system/fonts/Roboto-Regular.ttf",
+    "/system/fonts/RobotoCondensed-Regular.ttf",
+    "/system/fonts/NotoSans-Regular.ttf",
+    "/system/fonts/DroidSans.ttf",
+    "/system/fonts/DroidSansFallback.ttf",
+    "/system/fonts/NotoSerif-Regular.ttf",
+    "/data/data/com.termux/files/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/data/data/com.termux/files/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/data/data/com.termux/files/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    str(Path(BASE_DIR) / "fonts/DejaVuSans.ttf"),
+    str(Path(BASE_DIR) / "static/fonts/DejaVuSans.ttf"),
+]
+
+
+def _find_latin_font():
+    """أول خط فيه حروف لاتينية وأرقام. بيرجع None لو مفيش — مش بيرمي."""
+    for f in _LATIN_CANDIDATES:
+        try:
+            if f and Path(f).exists() and Path(f).stat().st_size > 20000:
+                return f
+        except OSError:
+            continue
+    return None
+
+
 def _find_font():
     # 1) حاول تقرأ من pdf_builder (لو فيه اسم ثابت)
     try:
@@ -44,14 +78,50 @@ def _find_font():
         "أو انسخ NotoNaskhArabic-Regular.ttf إلى ./fonts/)")
 
 
+def _find_bold_font(regular_path=None):
+    """خط عربي عريض. بيرجع None لو مفيش — الوضع العادي بديل مقبول."""
+    cands = []
+    if regular_path:
+        try:
+            rp = Path(regular_path)
+            cands.append(str(rp.with_name(rp.name.replace("Regular", "Bold"))))
+        except Exception:
+            pass
+    cands += [
+        str(Path(BASE_DIR) / "fonts/Amiri-Bold.ttf"),
+        str(Path(BASE_DIR) / "static/fonts/Amiri-Bold.ttf"),
+        "/system/fonts/NotoNaskhArabic-Bold.ttf",
+        "/system/fonts/NotoSansArabic-Bold.ttf",
+        "/data/data/com.termux/files/usr/share/fonts/NotoNaskhArabic-Bold.ttf",
+        str(Path.home() / ".fonts/Amiri-Bold.ttf"),
+    ]
+    for f in cands:
+        try:
+            if f and Path(f).exists() and Path(f).stat().st_size > 20000:
+                return f
+        except OSError:
+            continue
+    return None
+
+
+# نسبة مئوية: bidi بيحط الـ % قبل الرقم. الـ LRM بيخلي "60%" تطلع صح.
+_PCT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
+_LRM = "\u200e"
+_AR_RE = re.compile(r"[\u0600-\u06FF]")
+
+
 def _ar(text):
     """شكل النص العربي للرندر في fpdf2."""
     if text is None:
         return ""
+    raw = str(text)
+    if "%" in raw:
+        # bidi بيطلع "%60" بدل "60%"، فبنقدّم الـ % منطقيًا عشان تطلع صح.
+        raw = _PCT_RE.sub(lambda m: "%" + m.group(1), raw)
     try:
-        return get_display(arabic_reshaper.reshape(str(text)))
+        return get_display(arabic_reshaper.reshape(raw))
     except Exception:
-        return str(text)
+        return raw
 
 
 def _normalize_text(text):
@@ -114,8 +184,39 @@ class _MinistryPDF(FPDF):
         super().__init__(orientation="P", unit="mm", format="A4")
         self._font_path = font_path
         self.add_font("Ar", "", font_path)
+        # خط عريض للعناوين وبيانات الطالب — لو مش موجود بنرجع للعادي
+        self.bold_font = _find_bold_font(font_path)
+        if self.bold_font:
+            try:
+                self.add_font("Ar", "B", self.bold_font)
+            except Exception as exc:
+                self.bold_font = None
+                print(f"[ministry_pdf] الخط العريض فشل ({self.bold_font}): {exc}",
+                      file=sys.stderr)
+        # الخط العربي لوحده مش كفاية: NotoNaskhArabic مفيهوش أرقام ولا حروف
+        # لاتينية، فكل DOI وكل نسبة وكل اسم إنجليزي كان بيطبع فاضي.
+        latin_path = _find_latin_font()
+        self.latin_font = latin_path
+        if latin_path:
+            try:
+                self.add_font("Lt", "", latin_path)
+                self.set_fallback_fonts(["Lt"])
+            except Exception as exc:  # لازم يبان في اللوج، مش يتسكت عليه
+                self.latin_font = None
+                print(f"[ministry_pdf] خط لاتيني احتياطي فشل ({latin_path}): {exc}",
+                      file=sys.stderr)
+        else:
+            print("[ministry_pdf] تحذير: مفيش خط لاتيني على الجهاز — "
+                  "الأرقام والـDOI هتطلع فاضية في الـPDF", file=sys.stderr)
         self.set_auto_page_break(auto=True, margin=18)
         self._has_cover = False
+
+    def set_ar(self, size, bold=False):
+        """يظبط الخط العربي، عريض لو متاح."""
+        if bold and getattr(self, "bold_font", None):
+            self.set_font("Ar", "B", size)
+        else:
+            self.set_font("Ar", "", size)
 
     def footer(self):
         if self.page_no() == 1:
@@ -215,31 +316,74 @@ def _section(pdf, title, body, new_page=True):
 
 def _individual(pdf, sec, idx):
     pdf.add_page()
-    pdf.set_font("Ar", size=16)
+    pdf.set_ar(16, bold=True)
     pdf.set_text_color(15, 82, 87)
-    pdf.cell(0, 10, _ar(f"البحث الفردي #{idx}"), align="R")
-    pdf.ln(9)
-    pdf.set_font("Ar", size=13)
-    pdf.set_text_color(20, 20, 90)
-    pdf.cell(0, 8, _ar("الطالب: ") + _ar(sec.get("student_name") or ""), align="R")
-    pdf.ln(7)
-    pdf.cell(0, 8, _ar("السؤال الفرعي: ") + _ar(sec.get("question") or ""), align="R")
-    pdf.ln(10)
-    pdf.set_text_color(0, 0, 0)
-    pdf.set_font("Ar", size=12)
+    pdf.cell(0, 10, _ar(f"البحث الفردي رقم {idx}"), align="R")
+    pdf.ln(12)
+
+    # صندوق بيانات الطالب: خلفية فاتحة وإطار وخط عريض
+    rows = []
+    _student = str(sec.get("student_name") or "").strip()
+    if _student:
+        rows.append("الطالب: " + _student)
+    _role = str(sec.get("role") or "").strip()
+    if _role:
+        rows.append(_role)
+    _q = str(sec.get("question") or "").strip()
+    if _q:
+        rows.append("السؤال الفرعي: " + _q)
+    _exec = str(sec.get("executed_part") or "").strip()
+    if _exec:
+        rows.append(_exec)
+
+    if rows:
+        pad, line_h = 4.0, 8.0
+        x0 = pdf.l_margin
+        w = pdf.w - pdf.l_margin - pdf.r_margin
+        avail = w - 8
+        y0 = pdf.get_y()
+
+        # اللف بيحصل على النص المنطقي الأول وبعدين كل سطر بيتشكّل لوحده —
+        # لو لفّينا بعد التشكيل، سطور الصندوق بتطلع بترتيب مقلوب.
+        pdf.set_ar(13, bold=True)
+        wrapped = []
+        for r in rows:
+            wrapped.extend(_wrap_lines_by_width(pdf, r, avail) or [r])
+        box_h = len(wrapped) * line_h + pad * 2
+
+        pdf.set_fill_color(234, 242, 243)
+        pdf.set_draw_color(15, 82, 87)
+        pdf.set_line_width(0.5)
+        pdf.rect(x0, y0, w, box_h, style="DF")
+        pdf.set_line_width(0.2)
+        pdf.set_draw_color(0, 0, 0)
+
+        pdf.set_ar(13, bold=True)
+        pdf.set_text_color(20, 20, 90)
+        y = y0 + pad
+        for ln in wrapped:
+            pdf.set_y(y)
+            pdf.set_x(x0 + 4)
+            pdf.cell(avail, line_h, _ar(ln), align="R")
+            y += line_h
+        pdf.set_y(y0 + box_h + 6)
+        pdf.set_text_color(0, 0, 0)
+
+    pdf.set_ar(12)
     for para in sec.get("paragraphs") or []:
         _draw_para(pdf, para, line_h=7)
         pdf.ln(3)
     kp = sec.get("key_points") or []
     if kp:
         pdf.ln(3)
-        pdf.set_font("Ar", size=12)
+        pdf.set_ar(12, bold=True)
         pdf.set_text_color(15, 82, 87)
         pdf.cell(0, 8, _ar("أهم النقاط:"), align="R")
         pdf.ln(8)
         pdf.set_text_color(0, 0, 0)
-        for p in kp:
-            _draw_para(pdf, "• " + str(p), line_h=7)
+        pdf.set_ar(12)
+        for pt in kp:
+            _draw_para(pdf, "• " + str(pt), line_h=7)
             pdf.ln(1)
 
 
@@ -252,7 +396,12 @@ def _references(pdf, refs):
     pdf.set_text_color(0, 0, 0)
     pdf.set_font("Ar", size=11)
     for i, r in enumerate(refs or [], 1):
-        _draw_para(pdf, f"{i}. {r}", line_h=7)
+        line = f"{i}. {r}"
+        if _AR_RE.search(str(r)):
+            _draw_para(pdf, line, line_h=7)
+        else:
+            # مرجع لاتيني بالكامل: يتكتب LTR عادي، بدون تشكيل ولا bidi.
+            pdf.multi_cell(0, 7, line, align="L")
         pdf.ln(2)
 
 
@@ -300,9 +449,9 @@ def build_ministry_pdf_bytes(result):
     # 8) إقرار الذكاء الاصطناعي
     _section(pdf, "إقرار استخدام الذكاء الاصطناعي",
              result.get("ai_disclosure")
-             or "تم استخدام أدوات الذكاء الاصطناعي للمساعدة في البحث والتنظيم وفق "
-                "ضوابط وزارة التربية والتعليم، مع فهم الطلاب الكامل ومراجعتهم "
-                "وعدم النقل الحرفي.")
+             or "تم استخدام أدوات الذكاء الاصطناعي كمساعد في البحث والتنظيم "
+                "والصياغة وفق ضوابط وزارة التربية والتعليم. الطالب مسؤول عن مراجعة "
+                "كل المحتوى والبيانات والمراجع والتأكد من صحتها قبل التسليم.")
 
     return pdf.output(dest="S").encode("latin-1") \
         if isinstance(pdf.output(dest="S"), str) \

@@ -39,7 +39,13 @@ FONT_DIRS = (
 
 
 def _font_candidates():
-    cands = [BASE / "fonts" / "Cairo-Regular.ttf"]
+    # Amiri أولاً: خط عربي كامل فيه الأقواس وعلامات الترقيم واللاتيني.
+    # خطوط Noto العربية ناقصة منها ( ) و / — عشان كده الاقتباسات كانت
+    # بتطلع "(بوجلال .2006)" والروابط مشوهة.
+    cands = [
+        BASE / "fonts" / "Amiri-Regular.ttf",
+        BASE / "fonts" / "Cairo-Regular.ttf",
+    ]
     for d in FONT_DIRS:
         try:
             if not d.exists():
@@ -75,8 +81,14 @@ def _latin_candidates():
     return cands
 
 
+_PCT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
+
+
 def _shape(text):
     clean = _sanitize(text)
+    # bidi بيطلع "%60" بدل "60%"، فبنقدّم الـ % منطقيًا عشان تطلع صح.
+    if "%" in clean:
+        clean = _PCT_RE.sub(lambda m: "%" + m.group(1), clean)
     try:
         reshaped = arabic_reshaper.reshape(clean)
         return get_display(reshaped)
@@ -157,13 +169,44 @@ def build_pdf_bytes(data):
             if not s:
                 continue
             safe = _split_long_words(s)
-            shaped = _shape(safe)
-            if not shaped.strip():
+            # التقسيم لسطور بيحصل على النص المنطقي (قبل البيدي)، وبعدين كل
+            # سطر بيتشكّل لوحده. لو شكّلنا الفقرة كلها الأول وبعدين سيبنا
+            # fpdf2 يلفّها، السطور بتطلع بترتيب مقلوب لأن get_display بيقلب
+            # النص كله قبل اللف.
+            maxw = pdf.w - pdf.l_margin - pdf.r_margin
+            _whole = _shape(safe)
+            try:
+                _fits_one_line = pdf.get_string_width(_whole) <= maxw
+            except Exception:
+                _fits_one_line = True
+            if _fits_one_line:
+                if _whole.strip():
+                    pdf.multi_cell(w=0, h=h, txt=_whole, align=align,
+                                   new_x="LMARGIN", new_y="NEXT")
                 continue
-            pdf.multi_cell(
-                w=0, h=h, txt=shaped, align=align,
-                new_x="LMARGIN", new_y="NEXT",
-            )
+            words = safe.split()
+            lines, cur = [], ""
+            for wd in words:
+                trial = (cur + " " + wd).strip()
+                try:
+                    fits = pdf.get_string_width(_shape(trial)) <= maxw
+                except Exception:
+                    fits = True
+                if fits or not cur:
+                    cur = trial
+                else:
+                    lines.append(cur)
+                    cur = wd
+            if cur:
+                lines.append(cur)
+            for ln in lines:
+                shaped = _shape(ln)
+                if not shaped.strip():
+                    continue
+                pdf.multi_cell(
+                    w=0, h=h, txt=shaped, align=align,
+                    new_x="LMARGIN", new_y="NEXT",
+                )
         if after:
             pdf.ln(after)
 
@@ -265,7 +308,7 @@ def build_pdf_bytes(data):
     _flags = data.get("reference_flags") or []
     if _flags:
         _v = sum(1 for f in _flags if f == "verified")
-        para(f"المراجع المتحقق منها: {_v} • محتاجة مراجعة: {len(_flags) - _v}", 10.5, 6, "R", (100, 116, 139), after=2)
+        para(f"روابط المصادر اللي اتفتحت آليًا: {_v} من {len(_flags)} — الباقي افتحه بنفسك قبل التسليم", 10.5, 6, "R", (100, 116, 139), after=2)
     for i, ref in enumerate(data.get("references") or [], 1):
         _mark = "  (محتاج مراجعة)" if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
         _ref_str = str(ref or "")
