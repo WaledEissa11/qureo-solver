@@ -85,6 +85,9 @@
       <span id="teamCount" class="text-[11px] font-bold text-amber-400">0 / 5 طلاب</span>
       <span class="text-[10px] text-gray-600">4-5 أسماء = الهيكل الرسمي الكامل</span>
     </div>
+    <label class="block text-[13px] font-bold mb-1">نتائج التطبيق العملي (اختياري)</label>
+    <textarea id="rPractical" class="field h-20 mb-1.5" placeholder="اكتب أرقامك الحقيقية هنا — مثال: العينة 40 طالب، 26 وافقوا (65%)، 10 رفضوا (25%)، 4 محايدين (10%)"></textarea>
+    <p class="text-[10.5px] text-gray-500 mb-3">لو كتبت أرقامك، التطبيق يكتب التحليل والنتيجة حوالينها. لو سيبتها فاضية، الجدول يفضل فاضي تملأه بعد ما تنفّذ.</p>
     <label class="block text-[13px] font-bold mb-1">لغة المخرجات</label>
     <div class="flex gap-1.5 mb-4">
       <button onclick="setLang('العربية',this)" class="langbtn on">العربية</button>
@@ -181,6 +184,7 @@
       <button onclick="dlPDF()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-red-300">PDF</button>
       <button onclick="dlDocx()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-blue-300">Word (docx)</button>
       <button onclick="dlPPT()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-orange-300">PowerPoint</button>
+      <button onclick="copyResearch()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-emerald-300">نسخ البحث</button>
     </div>
   </div>
   <div class="bg-[#0b0713] border border-white/5 rounded-2xl p-3"><div id="printArea"></div></div>

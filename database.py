@@ -1,4 +1,4 @@
-"""SQLite schema v3 — tasks, logs, settings, research_cache."""
+"""SQLite schema v3 — tasks, logs, settings."""
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -6,15 +6,20 @@ from datetime import datetime, timezone
 
 from config import DB_PATH
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 @contextmanager
 def get_db():
     conn = sqlite3.connect(str(DB_PATH), timeout=30)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
+    # busy_timeout قبل journal_mode — لأن journal_mode بياخد قفل، ولو اتصال تاني
+    # ماسك القاعدة كان بيرمي "database is locked" فورًا بدل ما يستنى.
     conn.execute("PRAGMA busy_timeout = 30000")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.OperationalError:
+        pass  # WAL متظبط أصلاً على القاعدة، مش لازم يتظبط كل اتصال
     conn.execute("PRAGMA foreign_keys = ON")
     try:
         yield conn
@@ -38,6 +43,14 @@ def now_iso():
 
 def init_db():
     with get_db() as db:
+        # نسخة السكيما: لو القاعدة أحدث من الكود، التشغيل بيكتب في جداول
+        # مش فاهمها. نوقف برسالة واضحة بدل ما نخرب الداتا.
+        found = db.execute("PRAGMA user_version").fetchone()[0]
+        if found > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"قاعدة البيانات نسخة {found} والكود بيفهم نسخة {SCHEMA_VERSION}. "
+                f"حدّث البرنامج (git pull) أو استخدم نسخة احتياطية أقدم."
+            )
         db.execute("""
             CREATE TABLE IF NOT EXISTS tasks (
                 id TEXT PRIMARY KEY,
@@ -50,7 +63,9 @@ def init_db():
                 checkpoint_data TEXT,
                 attempts INTEGER NOT NULL DEFAULT 0,
                 started_at TEXT,
-                finished_at TEXT
+                finished_at TEXT,
+                kind TEXT,
+                title TEXT
             )
         """)
         db.execute("""
@@ -75,11 +90,40 @@ def init_db():
             ("attempts", "INTEGER NOT NULL DEFAULT 0"),
             ("started_at", "TEXT"),
             ("finished_at", "TEXT"),
+            ("kind", "TEXT"),
+            ("title", "TEXT"),
         ]:
             _ensure_column(db, "tasks", col, d)
         db.execute("CREATE INDEX IF NOT EXISTS idx_task_logs_task ON task_logs(task_id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at DESC)")
+        # ترحيل مرة واحدة: المهام اللي اتسجلت قبل ما نضيف العمودين.
+        for row in db.execute(
+                "SELECT id, checkpoint_data FROM tasks WHERE kind IS NULL").fetchall():
+            try:
+                _k, _t = task_label(json.loads(row["checkpoint_data"] or "{}"))
+            except Exception:
+                _k, _t = "unknown", ""
+            db.execute("UPDATE tasks SET kind=?, title=? WHERE id=?", (_k, _t, row["id"]))
+        db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+def task_label(data):
+    """(kind, title) من بيانات المهمة.
+
+    السجل كان بيسحب checkpoint_data كامل — ونص البحث كله جواه — عشان يطلّع
+    سطر عنوان. دلوقتي التسمية بتتحسب مرة واحدة وقت الإنشاء.
+    """
+    d = data if isinstance(data, dict) else {}
+    orig = d.get("original_data") or d
+    if not isinstance(orig, dict):
+        return "unknown", ""
+    if orig.get("task_type") == "research" or "title" in orig:
+        return "research", str(orig.get("title") or "")
+    if "instructions" in orig:
+        ins = str(orig.get("instructions") or "")
+        return "code", (ins[:60] + "...") if ins else ""
+    return "unknown", ""
 
 
 def get_setting(key, default=None):

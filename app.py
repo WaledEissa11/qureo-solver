@@ -3,11 +3,13 @@ import json
 import os
 import re
 import ipaddress
+import threading
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 from flask import Flask, jsonify, request, render_template, Response
 from config import HOST, PORT, GEMINI_MODEL, MAX_CONTENT_LENGTH
 from database import init_db, get_db, get_all_settings, set_setting
+import research_spec
 import task_manager as tm
 
 app = Flask(__name__)
@@ -71,8 +73,10 @@ def validate_research_payload(data):
     names = split_team(data.get("team") or "")
     if len(names) < 2:
         return "أدخل اسمين على الأقل لفريق البحث"
-    if len(names) > 5:
-        return "الحد الأقصى 5 طلاب في الفريق؛ لم يتم حذف أي اسم"
+    # TEAM_MAX (5) هو المدى الرسمي؛ TEAM_OPERATIONAL_MAX (6) تسامح تشغيلي
+    # في المحرك بس. الطلب بيتقبل بالرسمي.
+    if len(names) > research_spec.TEAM_MAX:
+        return f"الحد الأقصى {research_spec.TEAM_MAX} طلاب في الفريق؛ لم يتم حذف أي اسم"
     seen = {}
     for n in names:
         if len(n) > MAX_NAME_LEN:
@@ -135,17 +139,44 @@ def _host_allowed(host_header):
     return False
 
 
+# ---------------------------------------------------------------- أمان
+# كل الأخطاء بترجع رسالة عامة، والتفاصيل بتتكتب في اللوج بس.
+# السبب: استثناء من مكتبة HTTP ممكن يكون فيه URL فيه ?key=... — ولو رجّعنا
+# نصه زي ما هو، المفتاح يوصل للمتصفح.
+
+
+def server_error(msg="Internal server error", status=500):
+    app.logger.exception(msg)
+    return jsonify({"error": msg}), status
+
+
+def json_body():
+    """بيرجّع dict أو None. request.get_json() بترجّع None لو الجسم null."""
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else None
+
+
+# إعدادات مسموح تظهر للواجهة — أي مفتاح برّا المجموعة دي مابيتقراش ولا بيتكتب
+ALLOWED_SETTING_KEYS = {
+    "default_team", "default_subject", "default_mode", "default_language",
+    "spec_words_min", "spec_words_max", "spec_citation_style", "check_sources",
+}
+
+
 @app.before_request
 def guard():
     if not _host_allowed(request.host):
         return jsonify({"error": "Host not allowed"}), 403
     origin = request.headers.get("Origin")
     if origin:
+        # لازم الـOrigin يطابق الهوست نفسه بالحرف.
+        # قبل كده كان بيقبل أي نطاق بينتهي بـpinggy — وأي حد يقدر يعمل
+        # subdomain على pinggy، فصفحته تقدر تبعت طلبات للسيرفر بتاعك (CSRF).
         try:
-            netloc = urlparse(origin).netloc
+            netloc = (urlparse(origin).netloc or "").strip().lower()
         except Exception:
             netloc = ""
-        if not _host_allowed(netloc):
+        if netloc != (request.host or "").strip().lower():
             return jsonify({"error": "Origin not allowed"}), 403
     _host_low = (request.host or "").strip().lower().split(":")[0]
     _is_local = _host_low in ("127.0.0.1", "localhost")
@@ -171,22 +202,37 @@ def index():
 
 @app.route("/health", methods=["GET"])
 def health():
-    return jsonify({"status": "ok", "service": "BahthLab by:waled", "host": HOST, "port": PORT, "model": GEMINI_MODEL})
+    # من برّه: حالة بس. اسم الموديل والهوست والبورت مش معلومة عامة.
+    # محليًا: التفاصيل كاملة، لأنها مفيدة في التشخيص ومش بتخرج.
+    host = (request.host or "").strip().lower().split(":")[0]
+    if host in ("127.0.0.1", "localhost"):
+        return jsonify({"status": "ok", "service": "BahthLab by:waled",
+                        "host": HOST, "port": PORT, "model": GEMINI_MODEL})
+    return jsonify({"status": "ok"})
 
 @app.route("/api/tasks", methods=["POST"])
 def create_code_task():
     if not request.is_json: return jsonify({"error": "JSON required"}), 415
-    data = request.get_json()
-    if not data.get("instructions"): return jsonify({"error": "Instructions are required"}), 400
+    data = json_body()
+    if data is None:
+        return jsonify({"error": "Invalid JSON body"}), 400
+    instructions = data.get("instructions")
+    current_code = data.get("current_code", "")
+    if not isinstance(instructions, str) or not instructions.strip():
+        return jsonify({"error": "Instructions are required"}), 400
+    if not isinstance(current_code, str):
+        return jsonify({"error": "current_code must be text"}), 400
+    if len(instructions) > 8000 or len(current_code) > 200_000:
+        return jsonify({"error": "Input too long"}), 413
     try:
         task_id = tm.start_ai_task({
-            "instructions": data.get("instructions", ""),
-            "current_code": data.get("current_code", ""),
-            "language_hint": data.get("language_hint", "auto"),
+            "instructions": instructions,
+            "current_code": current_code,
+            "language_hint": str(data.get("language_hint", "auto"))[:20],
         })
         return jsonify({"success": True, "task_id": task_id, "message": "AI task started"}), 201
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    except Exception:
+        return server_error()
 
 @app.route("/api/research", methods=["POST"])
 def create_research_task():
@@ -209,6 +255,8 @@ def create_research_task():
         "team": ", ".join(split_team(data.get("team") or "")),
         "mode": data.get("mode", "express"),
         "theme_color": data.get("theme_color", "أخضر زيتي / ذهبي"),
+        # أرقام الطالب الحقيقية للتطبيق العملي — لو موجودة، التحليل بيتكتب حوالينها
+        "practical_data": str(data.get("practical_data") or "").strip()[:2000],
     }
     try:
         task_ids = []
@@ -227,32 +275,23 @@ def create_research_task():
             resp["task_ids"] = task_ids
         return jsonify(resp), 201
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error()
 
 @app.route("/api/tasks", methods=["GET"])
 def list_tasks():
+    # بنقرا الأعمدة الخفيفة بس. قبل كده كان بيجيب checkpoint_data كامل
+    # (ونص البحث كله جواه) لـ50 صف عشان يطلّع سطر عنوان واحد.
     with get_db() as db:
         rows = db.execute(
-            "SELECT id, status, progress, created_at, updated_at, finished_at, error, checkpoint_data "
+            "SELECT id, status, progress, created_at, updated_at, finished_at, error, kind, title "
             "FROM tasks ORDER BY created_at DESC LIMIT 50"
         ).fetchall()
     tasks = []
     for r in rows:
-        t = dict(r); kind = "unknown"; title = ""
-        try:
-            cd = json.loads(t["checkpoint_data"]) if t["checkpoint_data"] else {}
-            orig = cd.get("original_data") or cd
-            if orig.get("task_type") == "research" or "title" in orig:
-                kind = "research"; title = orig.get("title", "")
-            elif "instructions" in orig:
-                kind = "code"; title = (orig.get("instructions", "")[:60] + "...") if orig.get("instructions") else ""
-        except Exception: pass
-        tasks.append({
-            "id": t["id"], "status": t["status"], "progress": t["progress"],
-            "created_at": t["created_at"], "updated_at": t["updated_at"],
-            "finished_at": t["finished_at"], "error": t["error"],
-            "kind": kind, "title": title,
-        })
+        t = dict(r)
+        t["kind"] = t.get("kind") or "unknown"
+        t["title"] = t.get("title") or ""
+        tasks.append(t)
     return jsonify({"tasks": tasks})
 
 @app.route("/api/tasks/<task_id>", methods=["GET"])
@@ -279,29 +318,62 @@ def task_stop(task_id):
     if not stopped: return jsonify({"success": False, "message": "Task is not running"}), 409
     return jsonify({"success": True, "message": "Stop accepted"})
 
+@app.route("/api/tasks/<task_id>/resume", methods=["POST"])
+def task_resume(task_id):
+    if not tm.get_task(task_id):
+        return jsonify({"error": "Task not found"}), 404
+    try:
+        started = tm.resume_task(task_id)
+    except RuntimeError as e:
+        return jsonify({"success": False, "message": str(e)}), 409
+    except Exception:
+        return server_error()
+    if not started:
+        return jsonify({"success": False, "message": "Task cannot be resumed"}), 409
+    return jsonify({"success": True, "message": "Resume accepted"})
+
 @app.route("/api/stats", methods=["GET"])
 def api_stats():
     try:
         from stats import compute_stats
         return jsonify(compute_stats())
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error()
 
 @app.route("/api/settings", methods=["GET"])
 def api_get_settings():
-    return jsonify(get_all_settings())
+    return jsonify({k: v for k, v in get_all_settings().items()
+                    if k in ALLOWED_SETTING_KEYS})
 
 @app.route("/api/settings", methods=["POST"])
 def api_set_settings():
     if not request.is_json: return jsonify({"error": "JSON required"}), 415
-    data = request.get_json()
-    if not isinstance(data, dict): return jsonify({"error": "Invalid body"}), 400
-    allowed_keys = {"default_team", "default_subject", "default_mode", "default_language",
-                    "spec_words_min", "spec_words_max", "spec_citation_style",
-                    "check_sources"}
+    data = json_body()
+    if data is None:
+        return jsonify({"error": "Invalid body"}), 400
+    int_ranges = {"spec_words_min": (0, 20000), "spec_words_max": (0, 20000)}
     for k, v in data.items():
-        if k in allowed_keys: set_setting(k, str(v))
-    return jsonify({"success": True, "settings": get_all_settings()})
+        if k not in ALLOWED_SETTING_KEYS:
+            continue
+        if k in int_ranges:
+            try:
+                n = int(v)
+            except (TypeError, ValueError):
+                return jsonify({"error": f"{k} must be an integer"}), 400
+            lo, hi = int_ranges[k]
+            if not lo <= n <= hi:
+                return jsonify({"error": f"{k} out of range"}), 400
+            v = n
+        elif len(str(v)) > 200:
+            return jsonify({"error": f"{k} too long"}), 400
+        if k == "check_sources":
+            # الواجهة ممكن تبعت false فبتتخزن "False" — والمحرك كان بيقراها
+            # كـ!= "0" فيفضل الفحص شغال. بنوحّدها لـ"0"/"1".
+            v = "0" if str(v).strip().lower() in ("0", "false", "off", "no") else "1"
+        set_setting(k, str(v))
+    return jsonify({"success": True,
+                    "settings": {k: v for k, v in get_all_settings().items()
+                                 if k in ALLOWED_SETTING_KEYS}})
 
 
 @app.route("/api/tasks/<task_id>/docx", methods=["GET"])
@@ -362,7 +434,7 @@ def task_pdf(task_id):
             from pdf_builder import build_pdf_bytes
             data = build_pdf_bytes(result)
     except Exception as e:
-        return jsonify({"error": "PDF build failed: " + str(e)}), 500
+        return server_error("PDF build failed")
     from flask import Response
     return Response(
         data,
@@ -410,7 +482,7 @@ def library_list():
     try:
         return jsonify(_j.loads(idx.read_text(encoding="utf-8")))
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error()
 
 
 @app.route("/api/library/project/<project_id>/variant/<int:variant>", methods=["GET"])
@@ -427,7 +499,7 @@ def library_variant(project_id, variant):
         from variant_score import score_result as _score
         return jsonify({"result": _r, "score": _score(_r)})
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error()
 
 
 @app.route("/api/library/project/<project_id>/variant/<int:variant>/pdf", methods=["GET"])
@@ -457,7 +529,7 @@ def library_variant_pdf(project_id, variant):
                   headers={"Content-Disposition":
                            f'attachment; filename="library_{project_id}_v{variant}.pdf"'})
     except Exception as e:
-        return jsonify({"error": "PDF build failed: " + str(e)}), 500
+        return server_error("PDF build failed")
 
 
 @app.route("/sw.js")
@@ -485,7 +557,7 @@ def library_variant_docx(project_id, variant):
                   headers={"Content-Disposition":
                            f'attachment; filename="library_{project_id}_v{variant}.docx"'})
     except Exception as e:
-        return jsonify({"error": "DOCX build failed: " + str(e)}), 500
+        return server_error("DOCX build failed")
 
 
 @app.route("/api/tasks/<task_id>/score", methods=["GET"])
@@ -549,6 +621,33 @@ def e413(error): return jsonify({"error": "Request too large"}), 413
 def e500(error):
     app.logger.exception("Internal error")
     return jsonify({"error": "Internal server error"}), 500
+
+_db_ready = False
+_db_lock = threading.Lock()
+
+
+@app.before_request
+def _ensure_db_once():
+    """تهيئة القاعدة والمهام المتوقفة مهما كانت طريقة التشغيل.
+
+    قبل كده كانت جوه `if __name__ == "__main__"` — يعني لو شغّلت التطبيق
+    بـ waitress أو gunicorn أو flask run، الجداول عمرها ما بتتعمل والمهام
+    اللي اتقطعت عمرها ما بترجع. دلوقتي بتتنفّذ مرة واحدة عند أول طلب.
+    """
+    global _db_ready
+    if _db_ready:
+        return
+    with _db_lock:
+        if _db_ready:
+            return
+        init_db()
+        try:
+            tm.recover_interrupted_tasks()
+            tm.schedule_pending_resumes()
+        except Exception:
+            app.logger.exception("تعذّر استرجاع المهام المتوقفة")
+        _db_ready = True
+
 
 if __name__ == "__main__":
     init_db()

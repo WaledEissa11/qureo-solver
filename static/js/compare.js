@@ -1,7 +1,11 @@
 (function(){
   function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
   function btn(){
-    if(document.getElementById('btnCompare'))return;
+    var rw=document.getElementById('rWrap');
+    var hasResult=!!(rw && !rw.classList.contains('hidden'));
+    var existing=document.getElementById('btnCompare');
+    if(!hasResult){if(existing)existing.style.display='none';return;}
+    if(existing){existing.style.display='';return;}
     var b=document.createElement('button');
     b.id='btnCompare';b.textContent='📊 مقارنة النسخ';
     b.style.cssText='position:fixed;bottom:86px;right:12px;z-index:99999;padding:6px 12px;border-radius:12px;border:1px solid #0ea5e9;background:#082f49;color:#7dd3fc;font-size:13px;font-weight:700;cursor:pointer';
