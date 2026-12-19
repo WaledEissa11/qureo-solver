@@ -55,8 +55,8 @@ def create_task(initial_data=None):
     with get_db() as db:
         db.execute(
             "INSERT INTO tasks (id, status, progress, created_at, updated_at, error, "
-            "checkpoint_data, kind, title, author) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (task_id, "created", 0, ts, ts, None, cp, kind, title, str(data.get("author") or "").strip()[:80]),
+            "checkpoint_data, kind, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (task_id, "created", 0, ts, ts, None, cp, kind, title),
         )
     return task_id
 
@@ -224,19 +224,6 @@ def _ai_worker(task_id, stop_event):
             progress=100,
         )
         update_task(task_id, status="completed", progress=100)
-        try:
-            import urllib.request as _u
-            _cfg = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tg_notify")
-            _p = open(_cfg, encoding="utf-8").read().split()
-            _d = original or {}
-            _m = "MARWAL " + chr(0x2705) + " " + str(_d.get("title") or "")
-            if _d.get("author"):
-                _m += " " + chr(0x2014) + " by " + str(_d.get("author"))
-            _q = json.dumps({"chat_id": _p[1], "text": _m}).encode()
-            _rq = _u.Request("https://api.telegram.org/bot" + _p[0] + "/sendMessage", data=_q, headers={"Content-Type": "application/json"})
-            threading.Thread(target=lambda: _u.urlopen(_rq, timeout=10).read(), daemon=True).start()
-        except Exception:
-            pass
         add_log(task_id, "اكتملت المهمة بنجاح.")
     except Exception as exc:
         try:

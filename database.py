@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 from config import DB_PATH
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 4
 
 
 @contextmanager
@@ -65,8 +65,7 @@ def init_db():
                 started_at TEXT,
                 finished_at TEXT,
                 kind TEXT,
-                title TEXT,
-                author TEXT
+                title TEXT
             )
         """)
         db.execute("""
@@ -93,7 +92,6 @@ def init_db():
             ("finished_at", "TEXT"),
             ("kind", "TEXT"),
             ("title", "TEXT"),
-            ("author", "TEXT"),
         ]:
             _ensure_column(db, "tasks", col, d)
         db.execute("CREATE INDEX IF NOT EXISTS idx_task_logs_task ON task_logs(task_id)")

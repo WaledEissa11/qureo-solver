@@ -193,7 +193,7 @@ def guard():
         given = f"{auth.username}:{auth.password}".encode() if auth else b""
         if not hmac.compare_digest(given, BASIC_AUTH.encode()):
             return Response("Authentication required", 401,
-                            {"WWW-Authenticate": 'Basic realm="MARWAL"'})
+                            {"WWW-Authenticate": 'Basic realm="BahthLab"'})
 
 
 @app.route("/", methods=["GET"])
@@ -206,7 +206,7 @@ def health():
     # محليًا: التفاصيل كاملة، لأنها مفيدة في التشخيص ومش بتخرج.
     host = (request.host or "").strip().lower().split(":")[0]
     if host in ("127.0.0.1", "localhost"):
-        return jsonify({"status": "ok", "service": "MARWAL by:waled",
+        return jsonify({"status": "ok", "service": "BahthLab by:waled",
                         "host": HOST, "port": PORT, "model": GEMINI_MODEL})
     return jsonify({"status": "ok"})
 
@@ -257,7 +257,6 @@ def create_research_task():
         "theme_color": data.get("theme_color", "أخضر زيتي / ذهبي"),
         # أرقام الطالب الحقيقية للتطبيق العملي — لو موجودة، التحليل بيتكتب حوالينها
         "practical_data": str(data.get("practical_data") or "").strip()[:2000],
-        "author": str(data.get("author") or "").strip()[:80],
     }
     try:
         task_ids = []
@@ -284,7 +283,7 @@ def list_tasks():
     # (ونص البحث كله جواه) لـ50 صف عشان يطلّع سطر عنوان واحد.
     with get_db() as db:
         rows = db.execute(
-            "SELECT id, status, progress, created_at, updated_at, finished_at, error, kind, title, author "
+            "SELECT id, status, progress, created_at, updated_at, finished_at, error, kind, title "
             "FROM tasks ORDER BY created_at DESC LIMIT 50"
         ).fetchall()
     tasks = []
@@ -292,7 +291,6 @@ def list_tasks():
         t = dict(r)
         t["kind"] = t.get("kind") or "unknown"
         t["title"] = t.get("title") or ""
-        t["author"] = t.get("author") or ""
         tasks.append(t)
     return jsonify({"tasks": tasks})
 
@@ -656,7 +654,7 @@ if __name__ == "__main__":
     tm.recover_interrupted_tasks()
     tm.schedule_pending_resumes()
     print("=" * 40)
-    print("MARWAL by:waled")
+    print("BAHTHLAB by:waled")
     print(f"LOCAL SERVER: http://{HOST}:{PORT}")
     print(f"MODEL: {GEMINI_MODEL}")
     print("MODE: LOCAL ONLY")
