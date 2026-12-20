@@ -3,6 +3,8 @@ from unittest.mock import patch
 
 import app
 import task_manager as tm
+from ai_providers import QuotaExhausted
+from research_engine import ResearchEngine
 from config import PORT
 
 
@@ -82,6 +84,63 @@ class TestTaskCapacityHardening(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 tm.start_research_tasks([{"title": "A"}, {"title": "B"}])
             create.assert_not_called()
+
+
+
+class TestExpansionQuotaRecovery(unittest.TestCase):
+    def test_quota_exhaustion_keeps_all_completed_individual_research(self):
+        engine = ResearchEngine.__new__(ResearchEngine)
+        completed = [
+            {
+                "student_name": f"طالب {i}",
+                "question": f"سؤال {i}",
+                "paragraphs": ["بحث مكتمل محفوظ."],
+                "key_points": ["نقطة محفوظة."],
+            }
+            for i in range(1, 6)
+        ]
+        master = {
+            "title": "بحث اختباري",
+            "introduction": "مقدمة محفوظة",
+            "conclusion": "خلاصة محفوظة",
+            "practical_application": "تطبيق محفوظ",
+            "references": ["مرجع أول", "مرجع ثان", "مرجع ثالث"],
+        }
+        resume = {
+            "title": "بحث اختباري",
+            "subject": "التاريخ",
+            "language": "العربية",
+            "mode": "express",
+            "theme_color": "أخضر",
+            "grade": "الثاني الثانوي",
+            "team": [f"طالب {i}" for i in range(1, 6)],
+            "questions": [f"سؤال {i}" for i in range(1, 6)],
+            "warnings": [],
+            "real_refs": ["مرجع حقيقي محفوظ"],
+            "master": master,
+            "individual": completed,
+        }
+
+        with patch.object(engine, "_expand_individual",
+                          side_effect=QuotaExhausted("quota exhausted")), \
+             patch.object(engine, "_repair_master_refs"), \
+             patch("research_engine.count_total_words", return_value=1000), \
+             patch("research_engine._spec_context", return_value={"check_sources": "0"}), \
+             patch("research_engine.find_ai_patterns", return_value=[]), \
+             patch("research_engine.validate_research", return_value=(True, [], {})), \
+             patch("research_spec.check", return_value={
+                 "failed": 0, "manual": 0, "defaults": 0
+             }):
+            result = engine.generate_project({}, resume=resume)
+
+        self.assertEqual(result.get("status"), "success")
+        self.assertEqual(len(result["individual_research"]), 5)
+        self.assertEqual(
+            [item["student_name"] for item in result["individual_research"]],
+            [f"طالب {i}" for i in range(1, 6)],
+        )
+        self.assertTrue(any("نفاد الرصيد" in warning
+                            for warning in result.get("warnings", [])))
 
 
 if __name__ == "__main__":
