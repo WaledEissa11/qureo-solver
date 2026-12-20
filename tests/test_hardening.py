@@ -33,6 +33,25 @@ class TestResearchPayloadHardening(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
 
 
+    def test_research_variant_capacity_conflict_returns_409(self):
+        client = app.app.test_client()
+        payload = {
+            "title": "اختبار",
+            "team": "طالب أول، طالب ثان",
+            "sub_questions": "",
+            "variants": 2,
+        }
+        with patch.object(app, "BASIC_AUTH", ""), \
+             patch.object(app.tm, "start_research_tasks",
+                          side_effect=RuntimeError("capacity reached")):
+            response = client.post(
+                "/api/research",
+                json=payload,
+                headers={"Host": f"localhost:{PORT}"},
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(response.get_json()["success"])
+
 class TestTunnelHostHardening(unittest.TestCase):
     def test_ngrok_domain_is_allowlisted(self):
         self.assertTrue(app._host_allowed("demo.ngrok-free.dev"))
