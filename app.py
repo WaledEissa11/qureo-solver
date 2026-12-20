@@ -58,14 +58,23 @@ MAX_SUBQ_LEN = 2000
 
 
 def split_team(raw):
-    return [n.strip() for n in re.split(r"[,\n،;]+", raw or "") if n.strip()]
+    if not isinstance(raw, str):
+        return []
+    return [n.strip() for n in re.split(r"[,\n،;]+", raw) if n.strip()]
 
 
 def validate_research_payload(data):
     """Return an Arabic error message for a bad payload, or None when it is fine."""
     if not isinstance(data, dict):
         return "بيانات غير صالحة"
-    title = (data.get("title") or "").strip()
+    if not isinstance(data.get("title"), str):
+        return "عنوان البحث لازم يكون نصًا"
+    if not isinstance(data.get("team"), str):
+        return "بيانات فريق البحث لازم تكون نصًا"
+    sub_questions = data.get("sub_questions", "")
+    if sub_questions is not None and not isinstance(sub_questions, str):
+        return "الأسئلة الفرعية لازم تكون نصًا"
+    title = data.get("title", "").strip()
     if not title:
         return "عنوان البحث مطلوب"
     if len(title) > MAX_TITLE_LEN:
@@ -88,7 +97,7 @@ def validate_research_payload(data):
     for n in names:
         if seen[re.sub(r"\s+", " ", n).casefold()] > 1:
             return f"في اسم متكرر في الفريق: «{n}»"
-    if len(data.get("sub_questions") or "") > MAX_SUBQ_LEN:
+    if len(sub_questions or "") > MAX_SUBQ_LEN:
         return f"الأسئلة الفرعية طويلة جدًا — الحد {MAX_SUBQ_LEN} حرف"
     return None
 
@@ -102,21 +111,28 @@ def _is_private_ip(hostname):
         return False
 
 
+def _hostname(host_header):
+    value = (host_header or "").strip().lower()
+    if value.startswith("[") and "]" in value:
+        return value[1:value.index("]")]
+    return value.rsplit(":", 1)[0] if value.count(":") == 1 else value
+
+
 def _tunnel_host(host_header):
-    _h = (host_header or "").strip().lower().split(':')[0]
-    return _h.endswith(('.pinggy.net', '.pinggy-free.link', '.pinggy.link'))
+    host = _hostname(host_header)
+    return host.endswith((".pinggy.net", ".pinggy-free.link", ".pinggy.link", ".ngrok-free.dev"))
 
 
 def _extra_allowed(hostname):
-    _h = (hostname or '').strip().lower().split(':')[0]
+    _h = _hostname(hostname)
     if _h.endswith(('.pinggy.net', '.pinggy-free.link', '.pinggy.link')):
         return True
     for pat in EXTRA_HOSTS:
         if not pat or pat in ("*", "*."):
             continue  # wildcard-all خطر أمني
-        if pat.startswith("*.") and len(pat) > 2 and hostname.endswith(pat[1:]):
+        if pat.startswith("*.") and len(pat) > 2 and (_h.endswith(pat[1:]) and _h != pat[2:]):
             return True
-        if hostname == pat:
+        if _h == pat:
             return True
     return False
 
@@ -165,7 +181,7 @@ ALLOWED_SETTING_KEYS = {
 
 @app.before_request
 def guard():
-    if not _host_allowed(request.host) and ".ngrok-free.dev" not in (request.host or "").lower():
+    if not _host_allowed(request.host):
         return jsonify({"error": "Host not allowed"}), 403
     origin = request.headers.get("Origin")
     if origin:
@@ -178,12 +194,11 @@ def guard():
             netloc = ""
         if netloc != (request.host or "").strip().lower():
             return jsonify({"error": "Origin not allowed"}), 403
-    _host_low = (request.host or "").strip().lower().split(":")[0]
+    _host_low = _hostname(request.host)
     _is_local = _host_low in ("127.0.0.1", "localhost")
-    exposed = (not _is_local) and (
-        _tunnel_host(request.host) or _extra_allowed(_host_low)
-        or bool(EXTRA_HOSTS) or ALLOW_LAN
-    )
+    # Any non-local host accepted by the allowlist is externally reachable.
+    # Do not let a newly supported tunnel domain skip the authentication gate.
+    exposed = not _is_local and _host_allowed(request.host)
     if exposed and not BASIC_AUTH and not ALLOW_TUNNEL_NO_AUTH:
         return jsonify({"error": "Set QUREO_BASIC_AUTH before exposing the app through a tunnel"}), 403
     if request.path.startswith('/api/research/topics') or request.path == '/health':
@@ -237,7 +252,9 @@ def create_code_task():
 @app.route("/api/research", methods=["POST"])
 def create_research_task():
     if not request.is_json: return jsonify({"error": "JSON required"}), 415
-    data = request.get_json()
+    data = json_body()
+    if data is None:
+        return jsonify({"error": "Invalid JSON body"}), 400
     problem = validate_research_payload(data)
     if problem:
         return jsonify({"error": problem}), 400
@@ -246,6 +263,9 @@ def create_research_task():
     except (TypeError, ValueError):
         variants = 1
     variants = max(1, min(5, variants))
+    available = max(0, tm.MAX_CONCURRENT_TASKS - tm._running_count())
+    if variants > available:
+        return jsonify({"error": f"المتاح حاليًا تشغيل {available} مهمة فقط؛ قلّل عدد النسخ أو انتظر انتهاء مهمة."}), 409
     task_data_base = {
         "task_type": "research",
         "title": (data.get("title") or "").strip(),
