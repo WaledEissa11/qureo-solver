@@ -8,7 +8,11 @@ sleep 1
 export QUREO_HOST=0.0.0.0
 export QUREO_ALLOW_LAN=1
 export QUREO_EXTRA_HOSTS="*.trycloudflare.com"
-export QUREO_BASIC_AUTH="${QUREO_BASIC_AUTH:-walid:CHANGE-ME}"   # ← غيّر الباسورد قبل التشغيل
+if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
+  echo "ERROR: Set QUREO_BASIC_AUTH=username:strong-password before starting a public tunnel."
+  exit 1
+fi
+export QUREO_BASIC_AUTH
 
 nohup python app.py > server.log 2>&1 &
 sleep 2
