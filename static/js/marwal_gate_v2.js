@@ -33,6 +33,43 @@
     '#marwal-gate [hidden]{display:none!important}'
   ].join('');
 
+  // الاتنين دول كانوا بيتنادوا من غير ما يكونوا متعرّفين أصلًا، فالسكريبت كان
+  // بيرمي ReferenceError عند أول سطر في init ويقف. النتيجة: العناصر القديمة
+  // بتتشال (فتلمح وتختفي) ومفيش حاجة بتظهر مكانها.
+  function injectCSS() {
+    if (document.getElementById('marwal-gate-css')) return;
+    var st = document.createElement('style');
+    st.id = 'marwal-gate-css';
+    st.textContent = CSS;
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  function showWelcome(name) {
+    var old = document.getElementById('marwal-welcome');
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    var w = document.createElement('div');
+    w.id = 'marwal-welcome';
+    w.style.cssText = 'position:fixed;inset:0;z-index:2147482999;display:flex;align-items:center;'
+      + 'justify-content:center;background:#090614;color:#f4ecff;font-family:"Segoe UI",Tahoma,'
+      + '"Noto Kufi Arabic",Arial,sans-serif;direction:rtl;text-align:center;padding:24px;'
+      + 'transition:opacity .4s ease';
+    var box = document.createElement('div');
+    var hi = document.createElement('div');
+    hi.textContent = 'أهلاً';
+    hi.style.cssText = 'font-size:15px;color:#c9b8f5;margin-bottom:10px';
+    var nm = document.createElement('div');
+    nm.textContent = name || '';
+    nm.style.cssText = 'font-size:30px;font-weight:800;background:linear-gradient(90deg,#f6e3a1,#e8b84b 40%,#fff3c4 55%,#d9a63a 75%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent';
+    box.appendChild(hi);
+    box.appendChild(nm);
+    w.appendChild(box);
+    document.body.appendChild(w);
+    setTimeout(function () {
+      w.style.opacity = '0';
+      setTimeout(function () { if (w.parentNode) w.parentNode.removeChild(w); }, 400);
+    }, 1100);
+  }
+
   function showGate() {
     var gate = document.createElement('div');
     gate.id = 'marwal-gate';
