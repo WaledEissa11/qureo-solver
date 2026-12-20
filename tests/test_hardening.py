@@ -133,7 +133,7 @@ class TestExpansionQuotaRecovery(unittest.TestCase):
              }):
             result = engine.generate_project({}, resume=resume)
 
-        self.assertEqual(result.get("status"), "success")
+        self.assertTrue(result.get("delivery_gate", {}).get("ok"))
         self.assertEqual(len(result["individual_research"]), 5)
         self.assertEqual(
             [item["student_name"] for item in result["individual_research"]],
