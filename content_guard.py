@@ -83,8 +83,8 @@ def check_fake_references(master):
             issues.append({"idx": i, "reason": "placeholder author (المؤلف)"})
         if _re_ref.search(r"\b12345\b|\b67890\b", s):
             issues.append({"idx": i, "reason": "sequential fake DOI"})
-        doi_m = _re_ref.search(r"10\.\d{4,9}[^\s/]+", s)
-        if doi_m and "/" not in doi_m.group(0):
+        doi_m = _re_ref.search(r"10\.\d{4,9}(/?)", s)
+        if doi_m and doi_m.group(1) != "/":
             issues.append({"idx": i, "reason": "malformed DOI (no slash)"})
         # مرجع أقل من 30 حرف (بدون مؤلف/عنوان)
         if len(s) < 30:

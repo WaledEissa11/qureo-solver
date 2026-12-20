@@ -165,7 +165,7 @@ ALLOWED_SETTING_KEYS = {
 
 @app.before_request
 def guard():
-    if not _host_allowed(request.host):
+    if not _host_allowed(request.host) and ".ngrok-free.dev" not in (request.host or "").lower():
         return jsonify({"error": "Host not allowed"}), 403
     origin = request.headers.get("Origin")
     if origin:
@@ -198,7 +198,7 @@ def guard():
 
 @app.route("/", methods=["GET"])
 def index():
-    return render_template("index.html", topics=load_topics())
+    return render_template("index.html", topics=load_topics(), app_user=(getattr(request.authorization, "username", "") or ""))
 
 @app.route("/health", methods=["GET"])
 def health():

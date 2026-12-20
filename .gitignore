@@ -34,3 +34,5 @@ __pycache__/
 *.pyc
 .bahthlab.env
 data/qureo_v6.db
+server.log
+.qureo_env

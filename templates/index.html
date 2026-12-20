@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
-<head>
+<head><script>window.__BY={{ (app_user or "")|tojson }};</script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>MARWAL — استوديو البحث</title>
@@ -227,7 +227,7 @@
     <input id="sWordsMax" class="field" inputmode="numeric" placeholder="5000">
   </div>
   <label class="block text-[13px] font-bold mb-1">نظام التوثيق</label>
-  <input id="sCitation" class="field mb-1" placeholder="توثيق دقيق (APA 7 مقترح)">
+  <input id="sCitation" class="field mb-1" placeholder="توثيق دقيق بنظام APA 7">
   <p class="text-[10.5px] text-gray-500 mb-3">البنود دي (عدد الكلمات/التوثيق) مفيش لها مواصفات رسمية منشورة من الوزارة — دي افتراضات تقدر تعدلها.</p>
   <label class="flex items-center gap-2 mb-1 text-[13px] font-bold">
     <input id="sCheckSources" type="checkbox" class="w-4 h-4 accent-emerald-500" checked>
@@ -395,7 +395,7 @@
 
     <section class="mrwl-step" id="mrwl-step-reg" hidden>
       <h2 data-i18n="regTitle">سجّل بياناتك</h2>
-      <p class="mrwl-note" data-i18n="regNote">تُحفظ على جهازك وتُستخدم في كل زيارة.</p>
+      <p class="mrwl-note" data-i18n="regNote">ادخل اسمك وباسورد خاص بك أنت</p>
       <div class="mrwl-field">
         <label for="mrwl-name" data-i18n="nameLbl">الاسم</label>
         <input id="mrwl-name" type="text" autocomplete="name">
@@ -445,7 +445,7 @@
   var gate = document.getElementById("mrwl-gate");
   if (!gate) return;
 
-  var KEY_USER = "mrwl_user_v1";
+  var KEY_USER = "mrwl_user_v2";
   var KEY_SUBJ = "mrwl_subjects_v1";
   var KEY_LANG = "mrwl_lang_v1";
 
@@ -457,7 +457,7 @@
       welcome: "مرحباً بك في موقعنا",
       cont: "متابعة",
       regTitle: "سجّل بياناتك",
-      regNote: "تُحفظ على جهازك وتُستخدم في كل زيارة.",
+      regNote: "ادخل اسمك وباسورد خاص بك أنت",
       nameLbl: "الاسم",
       passLbl: "كلمة المرور",
       regErr: "الاسم أو كلمة المرور غير صحيحة.",
@@ -488,7 +488,7 @@
       welcome: "Welcome to our site",
       cont: "Continue",
       regTitle: "Your details",
-      regNote: "Saved on your device and used on every visit.",
+      regNote: "Enter your name and your own password",
       nameLbl: "Name",
       passLbl: "Password",
       regErr: "Wrong name or password.",
