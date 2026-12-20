@@ -1,4 +1,6 @@
 # secrets
+.tg_notify
+*.b64
 .env
 .env.*
 !.env.example
