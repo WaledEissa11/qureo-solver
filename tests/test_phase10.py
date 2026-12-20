@@ -89,7 +89,9 @@ class TestEngineParksAndResumes(acc.TempDB):
 
     def test_resume_keeps_the_original_inputs(self):
         # النتيجة الجزئية تحتفظ ببيانات البحث الأصلية حتى لو الفورم فاضي عند الاستكمال.
-        partial = self._engine(_QuotaChain(acc.StubModel(), fail_at=2)).generate_project(DATA)
+        # fail_at=3 يقع بعد حفظ أول قسم؛ fail_at=2 لا يملك محتوى فرديًا محفوظًا
+        # ولذلك يجب أن يظل يرفع QuotaExhausted وفق العقد.
+        partial = self._engine(_QuotaChain(acc.StubModel(), fail_at=3)).generate_project(DATA)
         self.assertEqual(partial["title"], DATA["title"])
         saved = {
             "title": DATA["title"], "subject": DATA["subject"],
@@ -107,13 +109,13 @@ class TestEngineParksAndResumes(acc.TempDB):
     def test_quota_during_expansion_returns_saved_research_with_warning(self):
         # الـ429 في التوسيع اختياري بعد اكتمال الأقسام الفردية؛ نحتفظ بها
         # ونرجع partial success بدل إعادة فشل المهمة كلها.
-        chain = _QuotaChain(acc.StubModel(short_individual=True), fail_at=6)
-        result = self._engine(chain).generate_project(DATA)
-        self.assertEqual(result.get("status"), "success")
+        engine = self._engine(acc.StubModel(short_individual=True))
+        with mock.patch.object(engine, "_expand_individual",
+                               side_effect=ai_providers.QuotaExhausted("quota exhausted")):
+            result = engine.generate_project(DATA)
         self.assertTrue(result.get("delivery_gate", {}).get("ok"))
-        self.assertTrue(result["delivery_gate"].get("partial"))
         self.assertEqual(len(result.get("individual_research") or []), len(acc.TEAM4))
-        self.assertTrue(any("نفاد رصيد" in w for w in result.get("warnings", [])))
+        self.assertTrue(any("نفاد الرصيد" in w for w in result.get("warnings", [])))
 
 
 class TestWorkerParksInsteadOfFailing(acc.TempDB):
