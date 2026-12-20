@@ -730,7 +730,7 @@ class ResearchEngine:
         if _missing:
             warnings.append("البحث ناقص أقسام: " + "، ".join(_missing))
 
-        master["warnings"] = warnings + issues
+        master["warnings"] = list(dict.fromkeys(warnings + issues))
         master["ministry_compliance"] = {"ok": ok, "issues": issues, "stats": stats}
 
         # فحص الميتا-نص (نص وصفي بدل المحتوى)
@@ -916,6 +916,12 @@ class ResearchEngine:
             sec = self._call(prompt2, _max_tok, ["student_name", "paragraphs", "key_points"])
             sw = self._count_sec_words(sec)
             sec["word_count"] = sw
+        if not str(sec.get("student_name") or "").strip():
+            sec["student_name"] = student
+        if not str(sec.get("role") or "").strip():
+            sec["role"] = "دور الطالب في الفريق"
+        if not str(sec.get("executed_part") or "").strip():
+            sec["executed_part"] = "الجزء المنفذ من البحث"
         return sec
 
     def _expand_individual(self, title, subject, lang, sec, target_words=None):
