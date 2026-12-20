@@ -468,11 +468,13 @@ def recover_interrupted_tasks():
             has_state = bool(state.get("master") or state.get("individual"))
             if has_state:
                 db.execute("UPDATE tasks SET status='interrupted', updated_at=? WHERE id=?", (now(), tid))
-                msg = "انقطع السيرفر — البحث محفوظ. اضغط استئناف للمتابعة."
+                msg = "انقطاع السيرفر — البحث محفوظ. اضغط استئناف للمتابعة."
             else:
-                db.execute("UPDATE tasks SET status='failed', updated_at=?, error=? WHERE id=?",
-                           (now(), "انقطع السيرفر قبل بدء التوليد — ابدأ من جديد.", tid))
-                msg = "انقطع السيرفر قبل بدء التوليد — ابدأ من جديد."
+                # مفيش حالة محفوظة، بس المهمة لسه قابلة للاستئناف من الأول — تسجيلها
+                # "failed" بيمنع المستخدم من الاستئناف وبيضيّع سجل المهمة.
+                db.execute("UPDATE tasks SET status='interrupted', updated_at=? WHERE id=?",
+                           (now(), tid))
+                msg = "انقطاع السيرفر قبل ما يبدأ التوليد — الاستئناف هيبدأ من الأول."
             db.execute("INSERT INTO task_logs (task_id, message, created_at) VALUES (?, ?, ?)",
                        (tid, msg, now()))
             recovered.append(tid)

@@ -63,6 +63,15 @@ class ProviderTestBase(unittest.TestCase):
         self._old_log = ai_providers.LOG_DIR
         ai_providers.LOG_DIR = self.tmp.name
         self.addCleanup(setattr, ai_providers, "LOG_DIR", self._old_log)
+        # الـcooldown المشترك بين المزوّدين على مستوى الموديول: من غير تصفيره هنا،
+        # أي اختبار بياخد 429 بيسجّل المفتاح في الـcooldown فيخلّي الاختبار اللي بعده
+        # يتخطى المزوّد من غير ما يبعت أصلًا — فيفشل بسبب اختبار تاني مش بسببه.
+        ai_providers._SHARED_KEY_COOLDOWN.clear()
+        self.addCleanup(ai_providers._SHARED_KEY_COOLDOWN.clear)
+        # الـpacer كمان مشترك على مستوى الموديول وبياخد AI_CALL_MIN_INTERVAL مرة واحدة
+        # أول ما بيتعمل — فمن غير تصفيره، اختبار الفاصل بيورث فاصل اختبار تاني.
+        ai_providers._SHARED_PACER = None
+        self.addCleanup(setattr, ai_providers, "_SHARED_PACER", None)
         self.clock = _Clock()
         for name in ("monotonic", "sleep"):
             patcher = mock.patch.object(ai_providers.time, name,

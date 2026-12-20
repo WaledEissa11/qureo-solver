@@ -536,6 +536,17 @@ class GeminiProvider(BaseProvider):
 
     def call_json(self, prompt, max_tokens=8192, required_keys=None):
         keys = self._active_keys()
+        if not keys and self.api_keys:
+            # كل المفاتيح في فترة انتظار: نستنى أقرب واحد يخلص بدل ما نفشل
+            # فورًا — الفشل الفوري معناه إن البحث يوقف والمفتاح كان هيفيق
+            # بعد ثانية. الانتظار مسقوف بـMAX_WAIT.
+            now = time.monotonic()
+            soonest = min((self._key_cooldown.get(k, 0) for k in self.api_keys),
+                          default=0)
+            wait_s = min(MAX_WAIT, max(0.0, soonest - now))
+            if wait_s > 0:
+                time.sleep(wait_s)
+                keys = self._active_keys()
         if not keys:
             raise ProviderRateLimited(
                 f"gemini: all {len(self.api_keys)} keys are in cooldown",
@@ -578,7 +589,12 @@ class GeminiProvider(BaseProvider):
                 if wait_s >= 15.0:
                     self._key_cooldown[key] = time.monotonic() + min(wait_s, 3600.0)
                 log_failure(self.name, self.model, 429, size, _resp_text(r),
-                            {"kind": "rate_limited", "key_tail": key[-6:], "wait_s": wait_s})
+                            {"kind": "rate_limited", "key_tail": key[-6:], "wait_s": wait_s,
+                             "headers": dict(getattr(r, "headers", {}) or {})})
+                if self.pacer is not None:
+                    # المزوّد طلب تهدئة: الفاصل لازم يكبر، وإلا هنفضل نضرب
+                    # على نفس الباب بنفس السرعة لحد ما الحصة تخلص.
+                    self.pacer.penalize(wait_s)
                 last_429 = (r, size, key)
                 continue
             if r.status_code >= 400:
@@ -685,6 +701,17 @@ class GroqProvider(BaseProvider):
 
     def call_json(self, prompt, max_tokens=8192, required_keys=None):
         keys = self._active_keys()
+        if not keys and self.api_keys:
+            # كل المفاتيح في فترة انتظار: نستنى أقرب واحد يخلص بدل ما نفشل
+            # فورًا — الفشل الفوري معناه إن البحث يوقف والمفتاح كان هيفيق
+            # بعد ثانية. الانتظار مسقوف بـMAX_WAIT.
+            now = time.monotonic()
+            soonest = min((self._key_cooldown.get(k, 0) for k in self.api_keys),
+                          default=0)
+            wait_s = min(MAX_WAIT, max(0.0, soonest - now))
+            if wait_s > 0:
+                time.sleep(wait_s)
+                keys = self._active_keys()
         if not keys:
             raise ProviderRateLimited(
                 f"groq: all {len(self.api_keys)} keys are in cooldown",
@@ -729,7 +756,12 @@ class GroqProvider(BaseProvider):
                 if wait_s >= 15.0:
                     self._key_cooldown[key] = time.monotonic() + min(wait_s, 3600.0)
                 log_failure(self.name, self.model, 429, size, _resp_text(r),
-                            {"kind": "rate_limited", "key_tail": key[-6:], "wait_s": wait_s})
+                            {"kind": "rate_limited", "key_tail": key[-6:], "wait_s": wait_s,
+                             "headers": dict(getattr(r, "headers", {}) or {})})
+                if self.pacer is not None:
+                    # المزوّد طلب تهدئة: الفاصل لازم يكبر، وإلا هنفضل نضرب
+                    # على نفس الباب بنفس السرعة لحد ما الحصة تخلص.
+                    self.pacer.penalize(wait_s)
                 last_429 = (r, size, key)
                 continue
             if r.status_code >= 400:
