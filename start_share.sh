@@ -1,26 +1,26 @@
 #!/data/data/com.termux/files/usr/bin/bash
-cd "$(dirname "$0")" || exit 1   # يشتغل من أي مجلد المشروع فيه
+cd "$(dirname "$0")" || exit 1
 termux-wake-lock 2>/dev/null || true
-pkill -f "python app.py" 2>/dev/null
-sleep 1
-
-export QUREO_HOST=0.0.0.0
-export QUREO_ALLOW_LAN=1
+if [ -f .env ]; then
+  set -a
+  . ./.env
+  set +a
+fi
 if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
-  echo "ERROR: Set QUREO_BASIC_AUTH=username:strong-password before sharing."
+  echo "ERROR: Set QUREO_BASIC_AUTH=username:strong-password in .env before sharing."
   exit 1
 fi
-export QUREO_BASIC_AUTH
-
-nohup python app.py > server.log 2>&1 &
+pkill -f "python3 app.py" 2>/dev/null || true
+pkill -f "python app.py" 2>/dev/null || true
+sleep 1
+export QUREO_HOST=0.0.0.0
+export QUREO_ALLOW_LAN=1
+mkdir -p logs
+nohup python3 app.py > logs/server.log 2>&1 &
 sleep 2
-
-IP=$(python -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('8.8.8.8',80)); print(s.getsockname()[0])" 2>/dev/null)
-
+IP=$(python3 -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('8.8.8.8',80)); print(s.getsockname()[0])" 2>/dev/null)
 echo ""
-echo "✅ Sharing ON"
-echo "   Local  : http://127.0.0.1:5000"
-echo "   Network: http://${IP:-<phone-ip>}:5000"
-echo "   Login  : credentials supplied through QUREO_BASIC_AUTH"
-echo "   Hotspot: جرّب http://192.168.43.1:5000"
-echo ""
+echo "LAN sharing enabled"
+echo "Local: http://127.0.0.1:${QUREO_PORT:-5000}"
+echo "Network: http://${IP:-<phone-ip>}:${QUREO_PORT:-5000}"
+echo "Authentication is required; do not share credentials in chat or logs."
