@@ -1,7 +1,7 @@
 """tests/test_phase10.py — الحصة المجانية مش بتفشّل البحث: بيتحفظ ويكمّل لوحده.
 
 اللي بيتقاس:
-- المحرك بيرمي QuotaExhausted ومعاه الحالة اللي خلصت (الهيكل + الأقسام).
+- نفاد الحصة بعد حفظ الهيكل/قسم فردي يرجّع نتيجة جزئية محفوظة مع تحذير؛ قبل وجود شغل محفوظ يظل الاستثناء قابلًا للرفع.
 - الاستكمال من الحالة المحفوظة مابيعيدش كتابة الأقسام اللي خلصت.
 - الـworker بيحوّل 429 إلى حالة «مستنية الحصة» + رجوع تلقائي، مش «فشل».
 - الانتظار بيكبر تدريجياً وبيحترم Retry-After، ومحدود بسقف.
@@ -51,27 +51,36 @@ class TestEngineParksAndResumes(acc.TempDB):
         engine.chain = chain
         return engine
 
-    def test_quota_exhaustion_raises_with_the_saved_state(self):
-        stub = acc.StubModel()
-        chain = _QuotaChain(stub, fail_at=3)  # 1 = الهيكل، 2 = أول طالب، 3 = تاني طالب
-        with self.assertRaises(ai_providers.QuotaExhausted) as ctx:
-            self._engine(chain).generate_project(DATA)
-        state = ctx.exception.state
-        self.assertIsNotNone(state)
-        self.assertIn("master", state)
-        self.assertEqual(len(state.get("individual") or []), 1)
-        self.assertEqual(state.get("stage"), "individual:1")
-        self.assertEqual(ctx.exception.retry_after, 42)
+    def test_quota_after_saved_section_returns_partial_result(self):
+        # العقد اتغير عمدًا: بعد حفظ الهيكل وقسم فردي، لا نفشل البحث كله
+        # ولا نرمي QuotaExhausted للـworker؛ نرجع المحفوظ ونوضح أن النتيجة جزئية.
+        chain = _QuotaChain(acc.StubModel(), fail_at=3)
+        result = self._engine(chain).generate_project(DATA)
+        self.assertEqual(result.get("status"), "success")
+        self.assertTrue(result.get("delivery_gate", {}).get("ok"))
+        self.assertTrue(result["delivery_gate"].get("partial"))
+        self.assertEqual(len(result.get("individual_research") or []), 1)
+        self.assertTrue(any("نفاد رصيد" in w for w in result.get("warnings", [])))
 
     def test_resume_does_not_rewrite_sections_that_already_finished(self):
-        stub = acc.StubModel()
-        chain = _QuotaChain(stub, fail_at=3)
-        with self.assertRaises(ai_providers.QuotaExhausted) as ctx:
-            self._engine(chain).generate_project(DATA)
-        saved = ctx.exception.state
-
+        # نبني checkpoint من النتيجة الجزئية الجديدة بدل الاعتماد على استثناء
+        # لم يعد جزءًا من العقد بعد حفظ قسم مكتمل.
+        partial = self._engine(_QuotaChain(acc.StubModel(), fail_at=3)).generate_project(DATA)
+        saved = {
+            "title": DATA["title"], "subject": DATA["subject"],
+            "language": DATA["output_language"], "mode": DATA["mode"],
+            "theme_color": "أخضر زيتي / ذهبي", "grade": research_engine.DEFAULT_GRADE,
+            "team": list(acc.TEAM4),
+            "questions": [s.get("question", f"سؤال {i}") for i, s in
+                          enumerate(partial["individual_research"], 1)]
+                         + [f"سؤال {i}" for i in range(2, len(acc.TEAM4) + 1)],
+            "warnings": list(partial.get("warnings") or []),
+            "master": partial,
+            "individual": list(partial["individual_research"]),
+            "real_refs": [], "expand_done": True,
+        }
         fresh = acc.StubModel()
-        result = self._engine(fresh).generate_project(DATA, resume=saved)
+        result = self._engine(fresh).generate_project({}, resume=saved)
         self.assertEqual(len(result["individual_research"]), len(acc.TEAM4))
         written = [p for p in fresh.prompts if "اكتب البحث الفردي للطالب رقم" in p]
         self.assertEqual(len(written), len(acc.TEAM4) - 1)
@@ -79,24 +88,32 @@ class TestEngineParksAndResumes(acc.TempDB):
         self.assertEqual(names, list(acc.TEAM4))
 
     def test_resume_keeps_the_original_inputs(self):
-        stub = acc.StubModel()
-        chain = _QuotaChain(stub, fail_at=2)
-        with self.assertRaises(ai_providers.QuotaExhausted) as ctx:
-            self._engine(chain).generate_project(DATA)
-        saved = ctx.exception.state
-        self.assertEqual(saved["title"], DATA["title"])
-        self.assertEqual(saved["team"], list(acc.TEAM4))
-        # معطيات فاضية في الفورم بعد الاستكمال: الحالة هي المرجع
+        # النتيجة الجزئية تحتفظ ببيانات البحث الأصلية حتى لو الفورم فاضي عند الاستكمال.
+        partial = self._engine(_QuotaChain(acc.StubModel(), fail_at=2)).generate_project(DATA)
+        self.assertEqual(partial["title"], DATA["title"])
+        saved = {
+            "title": DATA["title"], "subject": DATA["subject"],
+            "language": DATA["output_language"], "mode": DATA["mode"],
+            "theme_color": "أخضر زيتي / ذهبي", "grade": research_engine.DEFAULT_GRADE,
+            "team": list(acc.TEAM4), "questions": [f"سؤال {i}" for i in range(1, len(acc.TEAM4) + 1)],
+            "warnings": list(partial.get("warnings") or []), "master": partial,
+            "individual": list(partial.get("individual_research") or []),
+            "real_refs": [], "expand_done": True,
+        }
         result = self._engine(acc.StubModel()).generate_project({}, resume=saved)
         self.assertEqual(result["title"], DATA["title"])
         self.assertEqual(len(result["individual_research"]), len(acc.TEAM4))
 
-    def test_quota_error_is_not_swallowed_by_the_expansion_fallback(self):
-        """التوسيع بيعمل try/except عشان مايكسرش البحث — لكن مش لـ429."""
-        stub = acc.StubModel(short_individual=True)
-        chain = _QuotaChain(stub, fail_at=6)  # بعد الأربع أقسام، جوّه التوسيع
-        with self.assertRaises(ai_providers.QuotaExhausted):
-            self._engine(chain).generate_project(DATA)
+    def test_quota_during_expansion_returns_saved_research_with_warning(self):
+        # الـ429 في التوسيع اختياري بعد اكتمال الأقسام الفردية؛ نحتفظ بها
+        # ونرجع partial success بدل إعادة فشل المهمة كلها.
+        chain = _QuotaChain(acc.StubModel(short_individual=True), fail_at=6)
+        result = self._engine(chain).generate_project(DATA)
+        self.assertEqual(result.get("status"), "success")
+        self.assertTrue(result.get("delivery_gate", {}).get("ok"))
+        self.assertTrue(result["delivery_gate"].get("partial"))
+        self.assertEqual(len(result.get("individual_research") or []), len(acc.TEAM4))
+        self.assertTrue(any("نفاد رصيد" in w for w in result.get("warnings", [])))
 
 
 class TestWorkerParksInsteadOfFailing(acc.TempDB):
