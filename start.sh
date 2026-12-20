@@ -28,6 +28,7 @@ pkill -f "python3 app.py" 2>/dev/null || true
 pkill -f "python app.py" 2>/dev/null || true
 sleep 1
 export QUREO_EXTRA_HOSTS="${QUREO_EXTRA_HOSTS:-*.ngrok-free.dev,*.lhr.life}"
+export QUREO_HOST=0.0.0.0
 export QUREO_ALLOW_LAN=1
 mkdir -p logs
 nohup python3 app.py > logs/server.log 2>&1 &
