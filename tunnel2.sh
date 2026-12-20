@@ -1,5 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/bash
-cd ~/qureo-solver || exit 1
+cd "$(dirname "$0")" || exit 1
+if [ -f .env ]; then
+  set -a
+  . ./.env
+  set +a
+fi
+if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
+  echo "ERROR: Configure QUREO_BASIC_AUTH in .env before opening the public tunnel."
+  exit 1
+fi
 termux-wake-lock 2>/dev/null || true
 pkill -f "ssh -R 80:localhost:5000" 2>/dev/null
 sleep 1
