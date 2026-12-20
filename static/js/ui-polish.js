@@ -22,6 +22,10 @@
     '#rBar{transition:width .5s ease-out}',
     '.btn,.tabbtn,.langbtn{transition:transform .12s ease,box-shadow .2s ease}',
     '.btn:not(:disabled):active,.tabbtn:active,.langbtn:active{transform:scale(.97)}',
+    /* لمعة MARWAL على كل العناوين في الموقع — مش العنوان الذهبي بس */
+    '@keyframes bhShine{0%{background-position:200% 0}100%{background-position:-200% 0}}',
+    'h1,h2,h3,.gold,.gold-text,#mrwl-brand,.mg-brand{background-image:linear-gradient(90deg,#f6e3a1,#e8b84b 40%,#fff3c4 55%,#d9a63a 75%)!important;background-size:200% 100%!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important;animation:bhShine 4s linear infinite}',
+    '@keyframes bhCaret{0%,49%{opacity:1}50%,100%{opacity:0}}',
     
   ].join('');
 
@@ -100,6 +104,40 @@
     }
   }
 
+  /* كتابة العنوان حرف حرف كأنه بيتكتب على الكيبورد */
+  function typeOut(el) {
+    if (!el || el.__bhTyped) return;
+    for (var c = 0; c < el.childNodes.length; c++) {
+      if (el.childNodes[c].nodeType === 1) return;
+    }
+    var full = el.textContent || '';
+    if (!full.trim() || full.length > 90) return;
+    el.__bhTyped = true;
+    el.textContent = '';
+    var caret = document.createElement('span');
+    caret.textContent = '|';
+    caret.style.cssText = 'opacity:.7;font-weight:400;animation:bhCaret .85s steps(1) infinite';
+    el.appendChild(caret);
+    var k = 0;
+    var timer = setInterval(function () {
+      k++;
+      el.textContent = full.slice(0, k);
+      el.appendChild(caret);
+      if (k >= full.length) {
+        clearInterval(timer);
+        setTimeout(function () { if (caret.parentNode) caret.parentNode.removeChild(caret); }, 800);
+      }
+    }, 32);
+  }
+
+  function typeHeadings() {
+    var list = document.querySelectorAll('h1,h2,h3');
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].offsetParent === null) continue;
+      typeOut(list[i]);
+    }
+  }
+
   function init() {
     injectCSS();
     entrance();
@@ -117,6 +155,10 @@
     });
     onShow(document.getElementById('rWrap'));
     onShow(document.getElementById('hDetail'));
+    window.__bhTypeAll = typeHeadings;
+    if (!document.getElementById('marwal-welcome') && !document.getElementById('marwal-gate')) {
+      setTimeout(typeHeadings, 350);
+    }
   }
 
   if (document.readyState === 'loading') {

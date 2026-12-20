@@ -105,6 +105,7 @@
 
   function retrigger() {
     staggerCards();
+    if (typeof window.__bhTypeAll === 'function') window.__bhTypeAll();
     var nodes = document.querySelectorAll('div[id^="v-"]:not(.hidden),section[id^="v-"]:not(.hidden)');
     for (var i = 0; i < nodes.length; i++) {
       var el = nodes[i];
