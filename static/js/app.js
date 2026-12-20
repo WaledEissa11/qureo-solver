@@ -182,7 +182,7 @@ setTab('research');setMode('express');loadDraft();updateTeamCount();loadTopics()
       setTimeout(function(){d.classList.add('on');},60);
       var gone=false;
       function bye(){if(gone)return;gone=true;d.classList.remove('on');setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d);},500);}
-      setTimeout(bye,2600);
+      setTimeout(bye,4500);
       d.addEventListener('click',bye);
     }catch(e){}
   }
