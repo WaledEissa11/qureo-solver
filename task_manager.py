@@ -404,18 +404,49 @@ def _launch_task(task_id):
         return True
 
 
+def _create_and_launch(task_data, label="task"):
+    # Serialize capacity check + row creation + launch. Otherwise two concurrent
+    # requests can both pass the limit check and leave an orphaned 'created' row.
+    with TASK_LOCK:
+        if _running_count() >= MAX_CONCURRENT_TASKS:
+            raise RuntimeError(
+                f"في {MAX_CONCURRENT_TASKS} مهام شغالة بالفعل. استنى واحدة تخلص أو قف واحدة الأول.")
+        task_id = create_task(initial_data=task_data)
+        try:
+            if not _launch_task(task_id):
+                raise RuntimeError(f"Could not start {label}")
+        except Exception as exc:
+            try:
+                update_task(task_id, status="failed", error=redact(exc) or f"تعذر بدء {label}")
+                add_log(task_id, f"تعذر بدء المهمة: {redact(exc)}")
+            except Exception:
+                pass
+            raise
+        return task_id
+
+
 def start_ai_task(task_data):
-    task_id = create_task(initial_data=task_data)
-    if not _launch_task(task_id):
-        raise RuntimeError("Could not start task")
-    return task_id
+    return _create_and_launch(task_data, "AI task")
 
 
 def start_research_task(task_data):
-    task_id = create_task(initial_data=task_data)
-    if not _launch_task(task_id):
-        raise RuntimeError("Could not start research task")
-    return task_id
+    return _create_and_launch(task_data, "research task")
+
+
+def start_research_tasks(task_data_items):
+    """Start a batch only when capacity exists for the entire batch."""
+    items = list(task_data_items or [])
+    if not items:
+        raise ValueError("At least one research task is required")
+    with TASK_LOCK:
+        available = max(0, MAX_CONCURRENT_TASKS - _running_count())
+        if len(items) > available:
+            raise RuntimeError(
+                f"المتاح حاليًا تشغيل {available} مهمة فقط؛ قلّل عدد النسخ أو انتظر انتهاء مهمة.")
+        ids = []
+        for item in items:
+            ids.append(_create_and_launch(item, "research task"))
+        return ids
 
 
 def resume_task(task_id):
