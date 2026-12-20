@@ -87,16 +87,11 @@ class TestTaskCapacityHardening(unittest.TestCase):
 
 
 
-class TestExpansionQuotaRecovery(unittest.TestCase):
-    def test_quota_exhaustion_keeps_all_completed_individual_research(self):
-        engine = ResearchEngine.__new__(ResearchEngine)
-        completed = [
-            {
-                "student_name": f"طالب {i}",
-                "question": f"سؤال {i}",
-                "paragraphs": ["بحث مكتمل محفوظ."],
-                "key_points": ["نقطة محفوظة."],
-            }
+class TestQuotaPartialResult(unittest.TestCase):
+    def _saved_resume_state(self):
+        individual = [
+            {"student_name": f"طالب {i}", "question": f"سؤال {i}",
+             "paragraphs": ["بحث مكتمل ومحفوظ."]}
             for i in range(1, 6)
         ]
         master = {
@@ -104,43 +99,41 @@ class TestExpansionQuotaRecovery(unittest.TestCase):
             "introduction": "مقدمة محفوظة",
             "conclusion": "خلاصة محفوظة",
             "practical_application": "تطبيق محفوظ",
-            "references": ["مرجع أول", "مرجع ثان", "مرجع ثالث"],
+            "references": [
+                "مرجع 1 موثق كاملاً", "مرجع 2 موثق كاملاً",
+                "مرجع 3 موثق كاملاً", "مرجع 4 موثق كاملاً",
+            ],
         }
-        resume = {
-            "title": "بحث اختباري",
-            "subject": "التاريخ",
-            "language": "العربية",
-            "mode": "express",
-            "theme_color": "أخضر",
-            "grade": "الثاني الثانوي",
+        return {
+            "title": "بحث اختباري", "subject": "التاريخ",
+            "language": "العربية", "mode": "express",
+            "theme_color": "أخضر", "grade": "الثاني الثانوي",
             "team": [f"طالب {i}" for i in range(1, 6)],
             "questions": [f"سؤال {i}" for i in range(1, 6)],
-            "warnings": [],
-            "real_refs": ["مرجع حقيقي محفوظ"],
-            "master": master,
-            "individual": completed,
+            "warnings": [], "real_refs": ["مرجع حقيقي محفوظ"],
+            "master": master, "individual": individual,
+            "expand_done": True,
         }
 
-        with patch.object(engine, "_expand_individual",
-                          side_effect=QuotaExhausted("quota exhausted")), \
-             patch.object(engine, "_repair_master_refs"), \
-             patch("research_engine.count_total_words", return_value=1000), \
-             patch("research_engine._spec_context", return_value={"check_sources": "0"}), \
-             patch("research_engine.find_ai_patterns", return_value=[]), \
-             patch("research_engine.validate_research", return_value=(True, [], {})), \
-             patch("research_spec.check", return_value={
-                 "failed": 0, "manual": 0, "defaults": 0
-             }):
+    def test_quota_from_reference_regeneration_returns_saved_research(self):
+        engine = ResearchEngine.__new__(ResearchEngine)
+        resume = self._saved_resume_state()
+        with patch.object(engine, "_regenerate_references",
+                          side_effect=QuotaExhausted("quota exhausted")):
             result = engine.generate_project({}, resume=resume)
 
+        self.assertEqual(result.get("status"), "success")
         self.assertTrue(result.get("delivery_gate", {}).get("ok"))
-        self.assertEqual(len(result["individual_research"]), 5)
-        self.assertEqual(
-            [item["student_name"] for item in result["individual_research"]],
-            [f"طالب {i}" for i in range(1, 6)],
-        )
-        self.assertTrue(any("نفاد الرصيد" in warning
+        self.assertEqual(len(result.get("individual_research", [])), 5)
+        self.assertTrue(any("نفاد رصيد" in warning
                             for warning in result.get("warnings", [])))
+
+    def test_quota_without_saved_research_still_raises(self):
+        engine = ResearchEngine.__new__(ResearchEngine)
+        with patch.object(engine, "_generate_project",
+                          side_effect=QuotaExhausted("quota exhausted")):
+            with self.assertRaises(QuotaExhausted):
+                engine.generate_project({}, resume={})
 
 
 if __name__ == "__main__":
