@@ -6,7 +6,11 @@ sleep 1
 
 export QUREO_HOST=0.0.0.0
 export QUREO_ALLOW_LAN=1
-export QUREO_BASIC_AUTH=""   # ← غيّر الباسورد قبل التشغيل
+if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
+  echo "ERROR: Set QUREO_BASIC_AUTH=username:strong-password before sharing."
+  exit 1
+fi
+export QUREO_BASIC_AUTH
 
 nohup python app.py > server.log 2>&1 &
 sleep 2
@@ -17,6 +21,6 @@ echo ""
 echo "✅ Sharing ON"
 echo "   Local  : http://127.0.0.1:5000"
 echo "   Network: http://${IP:-<phone-ip>}:5000"
-echo "   Login  : walid / 123456  (عدّل QUREO_BASIC_AUTH)"
+echo "   Login  : credentials supplied through QUREO_BASIC_AUTH"
 echo "   Hotspot: جرّب http://192.168.43.1:5000"
 echo ""
