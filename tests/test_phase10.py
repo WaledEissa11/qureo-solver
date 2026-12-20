@@ -51,55 +51,48 @@ class TestEngineParksAndResumes(acc.TempDB):
         engine.chain = chain
         return engine
 
-    def test_quota_after_saved_section_returns_partial_result(self):
-        # العقد اتغير عمدًا: بعد حفظ الهيكل وقسم فردي، لا نفشل البحث كله
-        # ولا نرمي QuotaExhausted للـworker؛ نرجع المحفوظ ونوضح أن النتيجة جزئية.
+    def test_quota_midway_through_individual_sections_is_raised(self):
+        # حفظ قسم فردي واحد من أربعة لا يحقق اكتمال العمل الأساسي؛
+        # يجب أن يصل الاستثناء للعامل ليحفظ checkpoint ويستأنف لاحقًا.
         chain = _QuotaChain(acc.StubModel(), fail_at=3)
-        result = self._engine(chain).generate_project(DATA)
-        self.assertEqual(result.get("status"), "success")
-        self.assertTrue(result.get("delivery_gate", {}).get("ok"))
-        self.assertTrue(result["delivery_gate"].get("partial"))
-        self.assertEqual(len(result.get("individual_research") or []), 1)
-        self.assertTrue(any("نفاد رصيد" in w for w in result.get("warnings", [])))
+        with self.assertRaises(ai_providers.QuotaExhausted):
+            self._engine(chain).generate_project(DATA)
 
     def test_resume_does_not_rewrite_sections_that_already_finished(self):
-        # نبني checkpoint من النتيجة الجزئية الجديدة بدل الاعتماد على استثناء
-        # لم يعد جزءًا من العقد بعد حفظ قسم مكتمل.
-        partial = self._engine(_QuotaChain(acc.StubModel(), fail_at=3)).generate_project(DATA)
+        # الاستئناف يبدأ من checkpoint يحتوي كل الأقسام الفردية المكتملة.
+        complete = self._engine(acc.StubModel()).generate_project(DATA)
         saved = {
             "title": DATA["title"], "subject": DATA["subject"],
             "language": DATA["output_language"], "mode": DATA["mode"],
             "theme_color": "أخضر زيتي / ذهبي", "grade": research_engine.DEFAULT_GRADE,
             "team": list(acc.TEAM4),
             "questions": [s.get("question", f"سؤال {i}") for i, s in
-                          enumerate(partial["individual_research"], 1)]
-                         + [f"سؤال {i}" for i in range(2, len(acc.TEAM4) + 1)],
-            "warnings": list(partial.get("warnings") or []),
-            "master": partial,
-            "individual": list(partial["individual_research"]),
+                          enumerate(complete["individual_research"], 1)],
+            "warnings": list(complete.get("warnings") or []),
+            "master": complete,
+            "individual": list(complete["individual_research"]),
             "real_refs": [], "expand_done": True,
         }
         fresh = acc.StubModel()
         result = self._engine(fresh).generate_project({}, resume=saved)
         self.assertEqual(len(result["individual_research"]), len(acc.TEAM4))
         written = [p for p in fresh.prompts if "اكتب البحث الفردي للطالب رقم" in p]
-        self.assertEqual(len(written), len(acc.TEAM4) - 1)
+        self.assertEqual(len(written), 0)
         names = [s["student_name"] for s in result["individual_research"]]
         self.assertEqual(names, list(acc.TEAM4))
 
     def test_resume_keeps_the_original_inputs(self):
-        # النتيجة الجزئية تحتفظ ببيانات البحث الأصلية حتى لو الفورم فاضي عند الاستكمال.
-        # fail_at=3 يقع بعد حفظ أول قسم؛ fail_at=2 لا يملك محتوى فرديًا محفوظًا
-        # ولذلك يجب أن يظل يرفع QuotaExhausted وفق العقد.
-        partial = self._engine(_QuotaChain(acc.StubModel(), fail_at=3)).generate_project(DATA)
-        self.assertEqual(partial["title"], DATA["title"])
+        # بيانات البحث الأصلية تظل محفوظة عند استكمال checkpoint مكتمل الأقسام.
+        complete = self._engine(acc.StubModel()).generate_project(DATA)
         saved = {
             "title": DATA["title"], "subject": DATA["subject"],
             "language": DATA["output_language"], "mode": DATA["mode"],
             "theme_color": "أخضر زيتي / ذهبي", "grade": research_engine.DEFAULT_GRADE,
-            "team": list(acc.TEAM4), "questions": [f"سؤال {i}" for i in range(1, len(acc.TEAM4) + 1)],
-            "warnings": list(partial.get("warnings") or []), "master": partial,
-            "individual": list(partial.get("individual_research") or []),
+            "team": list(acc.TEAM4),
+            "questions": [s.get("question", f"سؤال {i}") for i, s in
+                          enumerate(complete["individual_research"], 1)],
+            "warnings": list(complete.get("warnings") or []), "master": complete,
+            "individual": list(complete["individual_research"]),
             "real_refs": [], "expand_done": True,
         }
         result = self._engine(acc.StubModel()).generate_project({}, resume=saved)
