@@ -1061,6 +1061,10 @@ class TestRealDatabaseUntouched(Case):
         import acceptance_dbguard as guard
 
         real = Path(config.DB_PATH)
+        if not real.exists():
+            # على نسخة نضيفة (CI أو clone جديد) مفيش قاعدة حقيقية أصلًا، فمفيش
+            # حاجة نحميها — الاختبار معناه "متلمسش قاعدة وليد"، مش "اتأكد إنها موجودة".
+            self.skipTest("مفيش قاعدة بيانات حقيقية على النسخة دي — مفيش حاجة تتحمي")
         before = guard.snapshot(real)
         with guard.redirected(BASE):
             task_id = tm.create_task({"task_type": "research", "title": "كتابة"})
