@@ -422,14 +422,25 @@ def resume_task(task_id):
 def recover_interrupted_tasks():
     recovered = []
     with get_db() as db:
-        rows = db.execute("SELECT id FROM tasks WHERE status IN ('running', 'stopping')").fetchall()
+        rows = db.execute("SELECT id, checkpoint_data FROM tasks WHERE status IN ('running', 'stopping')").fetchall()
         for row in rows:
             tid = row["id"]
-            db.execute("UPDATE tasks SET status='interrupted', updated_at=? WHERE id=?", (now(), tid))
-            db.execute(
-                "INSERT INTO task_logs (task_id, message, created_at) VALUES (?, ?, ?)",
-                (tid, "تم اكتشاف انقطاع سابق. المهمة جاهزة للمراجعة والاستئناف.", now()),
-            )
+            cp = {}
+            try:
+                cp = json.loads(row["checkpoint_data"] or "{}")
+            except Exception:
+                cp = {}
+            state = cp.get("state") or {}
+            has_state = bool(state.get("master") or state.get("individual"))
+            if has_state:
+                db.execute("UPDATE tasks SET status='interrupted', updated_at=? WHERE id=?", (now(), tid))
+                msg = "انقطع السيرفر — البحث محفوظ. اضغط استئناف للمتابعة."
+            else:
+                db.execute("UPDATE tasks SET status='failed', updated_at=?, error=? WHERE id=?",
+                           (now(), "انقطع السيرفر قبل بدء التوليد — ابدأ من جديد.", tid))
+                msg = "انقطع السيرفر قبل بدء التوليد — ابدأ من جديد."
+            db.execute("INSERT INTO task_logs (task_id, message, created_at) VALUES (?, ?, ?)",
+                       (tid, msg, now()))
             recovered.append(tid)
     return recovered
 
