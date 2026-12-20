@@ -125,7 +125,7 @@ def _tunnel_host(host_header):
 
 def _extra_allowed(hostname):
     _h = _hostname(hostname)
-    if _h.endswith(('.pinggy.net', '.pinggy-free.link', '.pinggy.link')):
+    if _h.endswith(('.pinggy.net', '.pinggy-free.link', '.pinggy.link', '.ngrok-free.dev')):
         return True
     for pat in EXTRA_HOSTS:
         if not pat or pat in ("*", "*."):
