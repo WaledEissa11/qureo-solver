@@ -32,4 +32,13 @@ jobs:
         env:
           QUREO_BASIC_AUTH: ""
           QUREO_ALLOW_TUNNEL_NO_AUTH: "0"
-        run: python -m unittest discover -s tests -t .
+        run: |
+          set +e
+          python -m unittest discover -s tests -t . > /tmp/tests.log 2>&1
+          code=$?
+          # كل اختبار فاشل بيتطلع كـannotation، عشان يبان من غير ما تفتح اللوج.
+          grep -E "^(FAIL|ERROR):" /tmp/tests.log | while IFS= read -r line; do
+            echo "::error title=Test failure::$line"
+          done
+          tail -60 /tmp/tests.log
+          exit $code
