@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 jobs:
-  regression:
-    name: Targeted regression gate
+  tests:
+    name: Full test suite
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -28,32 +28,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
-      - name: Run quota, resume, and request-validation regressions
-        env:
-          QUREO_BASIC_AUTH: ""
-          QUREO_ALLOW_TUNNEL_NO_AUTH: "0"
-        run: |
-          python -m unittest \
-            tests.test_phase10.TestEngineParksAndResumes \
-            tests.test_phase3.TestResearchPayloadValidation
-
-  legacy-suite:
-    name: Full legacy suite (baseline diagnostic)
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
-      - name: Run complete unittest discovery
+      - name: Run the complete test suite
         env:
           QUREO_BASIC_AUTH: ""
           QUREO_ALLOW_TUNNEL_NO_AUTH: "0"
