@@ -61,19 +61,21 @@ class TestResearchPayloadValidation(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
 
     def test_arabic_comma_and_newlines_split_the_team(self):
-        with mock.patch("app.tm.start_research_task", return_value="task-1") as start:
+        with mock.patch("app.tm.start_research_tasks", return_value=["task-1"]) as start:
             r = self.post({"title": "عنوان", "team": "وليد، محمد\nسارة"})
         self.assertEqual(r.status_code, 201)
-        self.assertEqual(start.call_args[0][0]["team"], "وليد, محمد, سارة")
+        self.assertEqual(start.call_args[0][0][0]["team"], "وليد, محمد, سارة")
 
     def test_valid_payload_starts_a_task(self):
-        with mock.patch("app.tm.start_research_task", return_value="task-9") as start:
+        # المسار الحالي يبدأ دفعة مهام؛ نعمل mock للواجهة الفعلية بدل الدالة القديمة
+        # start_research_task. الـID الحقيقي UUID قصير، فلا نختبر قيمة عشوائية هنا.
+        with mock.patch("app.tm.start_research_tasks", return_value=["task-9"]) as start:
             r = self.post({"title": "أثر التحول الرقمي", "team": "وليد, محمد",
                            "subject": "اللغة العربية", "mode": "guided"})
         self.assertEqual(r.status_code, 201)
         self.assertTrue(r.get_json()["success"])
         self.assertEqual(r.get_json()["task_id"], "task-9")
-        self.assertEqual(start.call_args[0][0]["title"], "أثر التحول الرقمي")
+        self.assertEqual(start.call_args[0][0][0]["title"], "أثر التحول الرقمي")
 
 
 class TestJSONExport(unittest.TestCase):
