@@ -66,8 +66,13 @@
     document.body.appendChild(w);
     setTimeout(function () {
       w.style.opacity = '0';
-      setTimeout(function () { if (w.parentNode) w.parentNode.removeChild(w); }, 400);
-    }, 1100);
+      setTimeout(function () {
+        if (w.parentNode) w.parentNode.removeChild(w);
+        // الأنيميشنز بتبدأ مع تحميل الصفحة ووقتها الشاشة دي مغطياها، فالحركة
+        // بتخلص من غير ما حد يشوفها. بعد ما الشاشة تتشال بنعيد تشغيلها.
+        if (typeof window.__bhRetrigger === 'function') window.__bhRetrigger();
+      }, 400);
+    }, 2600);
   }
 
   function showGate() {

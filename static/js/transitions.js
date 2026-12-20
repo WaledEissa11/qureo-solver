@@ -103,6 +103,18 @@
     });
   }
 
+  function retrigger() {
+    staggerCards();
+    var nodes = document.querySelectorAll('div[id^="v-"]:not(.hidden),section[id^="v-"]:not(.hidden)');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      el.style.animation = 'none';
+      void el.offsetWidth;
+      el.style.animation = '';
+    }
+  }
+  window.__bhRetrigger = retrigger;
+
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
