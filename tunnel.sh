@@ -1,7 +1,16 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # ngrok tunnel under proot -- fixes the missing /etc/resolv.conf in Termux
 cd "$(dirname "$0")" || exit 1
-PORT=${1:-5000}
+PORT=${1:-${QUREO_PORT:-5000}}
+if [ -f .env ]; then
+  set -a
+  . ./.env
+  set +a
+fi
+if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
+  echo "ERROR: Configure QUREO_BASIC_AUTH in .env before opening ngrok."
+  exit 1
+fi
 
 pkill -f "ngrok http" >/dev/null 2>&1
 sleep 1
