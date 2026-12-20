@@ -367,8 +367,11 @@ def _launch_task(task_id):
             return False
         with get_db() as _db:
             _st = _db.execute("SELECT status FROM tasks WHERE id=?", (task_id,)).fetchone()
-        _resuming = bool(_st) and _st["status"] in {"interrupted", "stopped"}
-        if not _resuming and _running_count() >= MAX_CONCURRENT_TASKS:
+        if not _st:
+            raise ValueError("Task not found")
+        if _st["status"] not in {"created", "interrupted", "stopped"}:
+            return False
+        if _running_count() >= MAX_CONCURRENT_TASKS:
             raise RuntimeError(
                 f"في {MAX_CONCURRENT_TASKS} مهام شغالة بالفعل. استنى واحدة تخلص "
                 f"أو قف واحدة الأول.")
