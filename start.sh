@@ -7,7 +7,11 @@ if [ -f .env ]; then
   set -a
   . ./.env
   set +a
-elif [ -f "$HOME/.qureo_env" ]; then
+fi
+# وجود .env مش معناه إن الباسورد فيه. لازم نسقط على ~/.qureo_env لو الباسورد
+# لسه ناقص — مش elif، لأن elif معناها إن وجود .env بيمنع قراية الملف التاني
+# حتى لو ناقص منه الباسورد، والسكربت بيقف على "الباسورد مطلوب" وهو موجود أصلًا.
+if [ -z "${QUREO_BASIC_AUTH:-}" ] && [ -f "$HOME/.qureo_env" ]; then
   set -a
   . "$HOME/.qureo_env"
   set +a
