@@ -151,7 +151,10 @@ class ResearchEngine:
                 master = state.get("master")
                 individual = (master.get("individual_research") if isinstance(master, dict)
                               else None) or state.get("individual")
-                if isinstance(master, dict) and individual:
+                team = state.get("team") or []
+                core_complete = (isinstance(master, dict) and bool(team)
+                                 and len(individual or []) >= len(team))
+                if core_complete:
                     return self._partial_result(state, exc)
                 raise
             _gate = result.get("delivery_gate") or {}
