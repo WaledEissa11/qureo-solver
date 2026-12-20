@@ -475,6 +475,7 @@ class ResearchEngine:
             before_total = total_words
             emit(cur, total_steps, f"إجمالي الكلمات {total_words} < {TARGET_TOTAL_MIN} — توسيع تلقائي ({attempts}/{MAX_EXPAND_ROUNDS})...")
 
+            quota_exhausted = False
             for idx, sec in enumerate(master.get("individual_research") or []):
                 sw = self._count_sec_words(sec)
                 if sw < PER_STUDENT_TARGET:
@@ -484,9 +485,14 @@ class ResearchEngine:
                         if new_sec and self._count_sec_words(new_sec) > sw:
                             master["individual_research"][idx] = new_sec
                     except QuotaExhausted:
-                        raise
+                        warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأبحاث والأقسام المكتملة.")
+                        quota_exhausted = True
+                        break
                     except Exception:
                         pass
+
+            if quota_exhausted:
+                break
 
             if intro_short:
                 emit(cur, total_steps, "توسيع المقدمة...")
@@ -494,7 +500,8 @@ class ResearchEngine:
                     txt = self._expand_text("المقدمة المشتركة", master.get("introduction", ""), 400)
                     if txt: master["introduction"] = txt
                 except QuotaExhausted:
-                    raise
+                    warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
+                    break
                 except Exception: pass
 
             if concl_short:
@@ -503,7 +510,8 @@ class ResearchEngine:
                     txt = self._expand_text("الخلاصة والنتائج والتوصيات", master.get("conclusion", ""), 400)
                     if txt: master["conclusion"] = txt
                 except QuotaExhausted:
-                    raise
+                    warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
+                    break
                 except Exception: pass
 
             if prac_short:
@@ -512,7 +520,8 @@ class ResearchEngine:
                     txt = self._expand_practical(title, subject, master.get("practical_application", ""))
                     if txt: master["practical_application"] = txt
                 except QuotaExhausted:
-                    raise
+                    warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
+                    break
                 except Exception: pass
 
             cur += 1
@@ -535,6 +544,8 @@ class ResearchEngine:
 
         if not state.get("expand_done"):
             state["expand_done"] = True
+            state["warnings"] = list(warnings)
+            state["master"] = master
             self._checkpoint(checkpoint_cb, state, "expand")
 
         # ---- فحص الوصول للمصادر: نجاح HTTP لا يثبت أن المحتوى يدعم الادعاء ----
