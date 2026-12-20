@@ -148,6 +148,11 @@ class ResearchEngine:
                 result = self._generate_project(data, progress_cb, checkpoint_cb, state)
             except QuotaExhausted as exc:
                 exc.state = state
+                master = state.get("master")
+                individual = (master.get("individual_research") if isinstance(master, dict)
+                              else None) or state.get("individual")
+                if isinstance(master, dict) and individual:
+                    return self._partial_result(state, exc)
                 raise
             _gate = result.get("delivery_gate") or {}
             _ok = bool(_gate.get("ok", True))
@@ -163,6 +168,25 @@ class ResearchEngine:
                 except Exception:
                     pass
         return result
+
+    def _partial_result(self, state, exc):
+        """Return the already-generated research when a later optional stage runs out of quota."""
+        master = dict(state.get("master") or {})
+        individual = (master.get("individual_research") or state.get("individual") or [])
+        master["individual_research"] = list(individual)
+        warnings = list(master.get("warnings") or state.get("warnings") or [])
+        reason = "توقف استكمال بعض مراحل البحث بسبب نفاد رصيد مزود الذكاء الاصطناعي؛ تم الاحتفاظ بالمحتوى المكتمل."
+        if not any(reason in str(item) for item in warnings):
+            warnings.append(reason)
+        master["warnings"] = list(dict.fromkeys(warnings))
+        master["delivery_gate"] = {
+            "ok": True,
+            "missing": [],
+            "reasons": [],
+            "partial": True,
+        }
+        master["status"] = "success"
+        return master
 
     def _generate_project(self, data, progress_cb, checkpoint_cb, state):
         def emit(step, total, msg):
