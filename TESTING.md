@@ -23,8 +23,13 @@ and make full discovery a required gate again.
 
 ## Contract change: quota exhaustion
 
-When a quota error occurs after a master section and at least one individual
-section have been saved, the engine returns the saved content as a successful
-partial result with `delivery_gate.partial = true` and a warning. It does not
-throw the quota exception to the worker in that case. If no saved research is
-available, the quota exception is still raised so the worker can park and retry.
+A quota error may produce a successful partial result only after the
+master section exists and **all individual sections required by the saved team**
+have been completed. The result carries `delivery_gate.partial = true` and a
+warning when a later optional stage (such as expansion) cannot continue.
+
+If quota runs out while any required individual section is still missing, the
+engine must raise `QuotaExhausted` to the worker. The worker then saves the
+checkpoint and parks the task for a later resume. In particular, with a
+four-person team, a failure after only one individual section is saved must
+raise; it must never be reported as a successful delivery.
