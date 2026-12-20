@@ -263,9 +263,6 @@ def create_research_task():
     except (TypeError, ValueError):
         variants = 1
     variants = max(1, min(5, variants))
-    available = max(0, tm.MAX_CONCURRENT_TASKS - tm._running_count())
-    if variants > available:
-        return jsonify({"error": f"المتاح حاليًا تشغيل {available} مهمة فقط؛ قلّل عدد النسخ أو انتظر انتهاء مهمة."}), 409
     task_data_base = {
         "task_type": "research",
         "title": (data.get("title") or "").strip(),
@@ -279,11 +276,12 @@ def create_research_task():
         "practical_data": str(data.get("practical_data") or "").strip()[:2000],
     }
     try:
-        task_ids = []
+        task_items = []
         for i in range(variants):
             td = dict(task_data_base)
             td["variation_index"] = i
-            task_ids.append(tm.start_research_task(td))
+            task_items.append(td)
+        task_ids = tm.start_research_tasks(task_items)
         resp = {
             "success": True,
             "task_id": task_ids[0],
@@ -294,7 +292,9 @@ def create_research_task():
         if variants > 1:
             resp["task_ids"] = task_ids
         return jsonify(resp), 201
-    except Exception as e:
+    except RuntimeError as e:
+        return jsonify({"success": False, "error": str(e)}), 409
+    except Exception:
         return server_error()
 
 @app.route("/api/tasks", methods=["GET"])
