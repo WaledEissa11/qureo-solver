@@ -1,14 +1,14 @@
 #!/data/data/com.termux/files/usr/bin/bash
-cd ~/qureo_solver_v6
+cd "$(dirname "$0")" || exit 1
 termux-wake-lock 2>/dev/null || true
-pkill -f "python app.py" 2>/dev/null
+pkill -f "python3 app.py" 2>/dev/null || true
+pkill -f "python app.py" 2>/dev/null || true
 sleep 1
-nohup python app.py > server.log 2>&1 &
+mkdir -p logs
+nohup python3 app.py > logs/server.log 2>&1 &
 sleep 2
 echo ""
-echo "✅ QUREO Server started in background"
-echo "   PID: $(pgrep -f 'python app.py' | head -1)"
-echo "   URL: http://127.0.0.1:5000"
-echo ""
-echo ">>> You can now close browser or go Home."
-echo ">>> DO NOT swipe Termux from recent apps."
+echo "BahthLab local server started"
+echo "PID: $(pgrep -f 'python3 app.py' | head -1)"
+echo "URL: http://127.0.0.1:${QUREO_PORT:-5000}"
+echo "This script is local-only; use a protected launcher for LAN/tunnel access."
