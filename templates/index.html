@@ -245,9 +245,9 @@
   <button data-tab="settings" class="bnavbtn" onclick="setTab('settings')">⚙️<span>الإعدادات</span></button>
 </nav>
 <script>window.__BH_TOPICS__ = {{ topics|tojson }};</script>
-<script src="{{ url_for('static', filename='js/app.js') }}"></script>
-  <script src="/static/js/features.js" defer></script>
-<script src="/static/js/compare.js?v=100" defer></script>
+<script src="{{ url_for('static', filename='js/app.js') }}?v=107"></script>
+  <script src="/static/js/features.js?v=107" defer></script>
+<script src="/static/js/compare.js?v=107" defer></script>
 <!-- ============================================================
      MARWAL — الإضافة الكاملة لموقع MARWAL
      الطريقة: انسخ هذا الكود كله وضعه قبل 
@@ -714,6 +714,6 @@ function build(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',build);else build();
 setTimeout(build,600);
 })();
-</script><script src="/static/js/ui-polish.js?v=1" defer></script>
+</script><script src="/static/js/ui-polish.js?v=2" defer></script>
 </body>
 </html>
