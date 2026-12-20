@@ -7,6 +7,11 @@ if [ -f .env ]; then
   . ./.env
   set +a
 fi
+if [ -z "${QUREO_BASIC_AUTH:-}" ] && [ -f "$HOME/.qureo_env" ]; then
+  set -a
+  . "$HOME/.qureo_env"
+  set +a
+fi
 if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
   echo "ERROR: Configure QUREO_BASIC_AUTH in .env before opening ngrok."
   exit 1
