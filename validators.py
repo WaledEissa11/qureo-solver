@@ -71,5 +71,7 @@ def validate_research(data: dict):
         "estimated_pages": pages, "pages": pages,
         "team_count": len(team), "students": len(team), "team": len(team),
         "references_count": len(refs), "references": len(refs), "refs": len(refs),
+        "student_count": len(team),
+        "practical_words": len(str(data.get("practical_application") or "").split()),
     }
     return not issues, issues, stats

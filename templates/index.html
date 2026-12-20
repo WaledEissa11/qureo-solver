@@ -17,7 +17,7 @@
 <div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
   <div class="flex items-center gap-2.5">
     <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-600 to-yellow-500 flex items-center justify-center font-black text-black text-base">BL</div>
-    <div><div class="font-black text-base gold leading-tight">Marwal 👑</div><div class="text-[9px] text-gray-500 font-code tracking-widest">by.waled<br>Marwan</div></div>
+    <div><div class="font-black text-base gold leading-tight" style="display:flex;align-items:center;gap:6px"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#e8b84b" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"><path d="M3 8.5l4.2 3.3L12 5l4.8 6.8L21 8.5l-1.7 8.2H4.7L3 8.5z"/><path d="M6.5 19.5h11"/></svg><span>Marwal</span></div><div class="text-[9px] text-gray-500 font-code tracking-widest">by.waled<br>Marwan</div></div>
   </div>
   <nav class="hidden md:flex items-center gap-1 bg-black/40 border border-white/5 rounded-2xl p-1">
     <button data-tab="research" class="tabbtn on" onclick="setTab('research')">📄 البحث</button>
@@ -380,7 +380,7 @@
 <div id="mrwl-gate" role="dialog" aria-modal="true">
   <div class="mrwl-card">
     <button class="mrwl-lang" id="mrwl-lang" type="button" data-i18n="lang">English</button>
-    <div class="mrwl-brand">𝑴𝑨𝑹𝑾𝑨𝑳 👑</div>
+    <div class="mrwl-brand">𝑴𝑨𝑹𝑾𝑨𝑳</div>
 
     <section class="mrwl-step" id="mrwl-step-start">
       <p class="mrwl-line" data-i18n="startLine">اضغط «ستارت» للدخول إلى موقعنا</p>
@@ -567,7 +567,7 @@
     if (!user || !user.name) return false;
     var h = document.querySelector("#mrwl-step-welcome h1");
     var s2 = document.querySelector("#mrwl-step-welcome .mrwl-sub");
-    if (h) h.textContent = "مرحبا " + user.name + " 👑";
+    if (h) h.textContent = "مرحبا " + user.name + "";
     if (s2) s2.textContent = "MARWAL — نورت الموقع";
     return true;
   }
@@ -652,7 +652,7 @@
 </script>
 <div id="mrwl-wm-site" style="position:fixed;inset:0;pointer-events:none;z-index:9998;background:url(/static/marwal-logo.jpg) center/contain no-repeat;opacity:.09;mix-blend-mode:screen"></div>
 <style>#mrwl-tg-modal{position:fixed;inset:0;z-index:2147483700;display:none;align-items:center;justify-content:center;padding:18px;background:#04070fd9}#mrwl-tg-modal .mtg-card{width:100%;max-width:340px;border-radius:22px;padding:24px 20px 18px;text-align:center;background:#0e1830;border:1px solid #0ea5e9}#mrwl-tg-modal h3{margin:0 0 10px;font-size:21px;font-weight:800;color:#e9c46a}#mrwl-tg-modal p{margin:0 0 16px;font-size:14px;line-height:1.8;color:#cbd5e1}#mrwl-tg-modal .mtg-go{display:block;padding:14px;border-radius:14px;font-size:16px;font-weight:800;color:#0b1220;text-decoration:none;background:#e9c46a}#mrwl-tg-modal .mtg-later{margin-top:12px;font-size:13px;color:#8ea0bd;background:none;border:none}</style>
-<div id="mrwl-tg-modal" role="dialog"><div class="mtg-card"><h3>البحث بدأ 👑</h3><p>هيوصلك إشعار على تليجرام أول ما البحث يخلص.<br>لو لسه ما سجلتش في البوت، اضغط الزرار.</p><a class="mtg-go" href="https://t.me/Mawal_abhath_bot" target="_blank" rel="noopener">افتح بوت MARWAL</a><button class="mtg-later" type="button" data-close="1">تمام، بعدين</button></div></div>
+<div id="mrwl-tg-modal" role="dialog"><div class="mtg-card"><h3>البحث بدأ</h3><p>هيوصلك إشعار على تليجرام أول ما البحث يخلص.<br>لو لسه ما سجلتش في البوت، اضغط الزرار.</p><a class="mtg-go" href="https://t.me/Mawal_abhath_bot" target="_blank" rel="noopener">افتح بوت MARWAL</a><button class="mtg-later" type="button" data-close="1">تمام، بعدين</button></div></div>
 <script>
 (function(){var o=function(){var e=document.getElementById('mrwl-tg-modal');if(e)e.style.display='flex'};
 document.addEventListener('click',function(e){var b=e.target&&e.target.closest?e.target.closest('#mrwl-tg-modal [data-close]'):null;if(b){var m=document.getElementById('mrwl-tg-modal');if(m)m.style.display='none'}});
@@ -714,5 +714,6 @@ function build(){
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',build);else build();
 setTimeout(build,600);
 })();
-</script></body>
+</script><script src="/static/js/ui-polish.js?v=1" defer></script>
+</body>
 </html>

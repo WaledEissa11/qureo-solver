@@ -405,16 +405,42 @@ def _references(pdf, refs):
         pdf.ln(2)
 
 
-def build_ministry_pdf_bytes(result):
-    """يبني PDF بنموذج الوزارة ويرجّع bytes."""
-    font = _find_font()
+_INDEX_KEYS = (
+    ("غلاف", "cover"),
+    ("فهرس", "index"),
+    ("مقدمة", "intro"),
+    ("أبحاث", "individual"),
+    ("فردية", "individual"),
+    ("تطبيق", "practical"),
+    ("خلاصة", "conclusion"),
+    ("نتائج", "conclusion"),
+    ("مراجع", "references"),
+    ("ذكاء", "ai"),
+    ("إقرار", "ai"),
+)
+
+
+def _index_page_for(label, pages):
+    """أول صفحة بتخص القسم اللي الفهرس بيشاور عليه."""
+    text = str(label or "")
+    for word, key in _INDEX_KEYS:
+        if word in text:
+            return pages.get(key)
+    return None
+
+
+def _build_ministry_pdf(font, result, pages=None):
+    """يبني الـPDF ويرجّع (pdf, marks). لو pages اتمررت، الفهرس بيتكتب بأرقام الصفحات."""
     pdf = _MinistryPDF(font)
+    marks = {}
 
     # 1) غلاف
     _cover(pdf, result)
+    marks["cover"] = 1
 
     # 2) فهرس
     pdf.add_page()
+    marks["index"] = pdf.page_no()
     pdf.set_font("Ar", size=16)
     pdf.set_text_color(15, 82, 87)
     pdf.cell(0, 10, _ar("الفهرس"), align="R")
@@ -426,33 +452,53 @@ def build_ministry_pdf_bytes(result):
         "التطبيق العملي", "الخلاصة والنتائج والتوصيات",
         "المراجع والمصادر", "إقرار استخدام الذكاء الاصطناعي",
     ]
-    for i, it in enumerate(idx_items, 1):
-        pdf.cell(0, 8, _ar(f"{i}. {it}"), align="R")
+    for it in idx_items:
+        line = str(it)
+        if pages:
+            page_no = _index_page_for(it, pages)
+            if page_no:
+                line = f"{line}  ....  {page_no}"
+        pdf.cell(0, 8, _ar(line), align="R")
         pdf.ln(8)
 
     # 3) المقدمة
+    marks["intro"] = pdf.page_no() + 1
     _section(pdf, "المقدمة المشتركة", result.get("introduction") or "")
 
     # 4) الأبحاث الفردية
+    marks["individual"] = pdf.page_no() + 1
     for i, sec in enumerate(result.get("individual_research") or [], 1):
         _individual(pdf, sec, i)
 
     # 5) التطبيق العملي
+    marks["practical"] = pdf.page_no() + 1
     _section(pdf, "التطبيق العملي", result.get("practical_application") or "")
 
     # 6) الخلاصة
+    marks["conclusion"] = pdf.page_no() + 1
     _section(pdf, "الخلاصة والنتائج والتوصيات", result.get("conclusion") or "")
 
     # 7) المراجع
+    marks["references"] = pdf.page_no() + 1
     _references(pdf, result.get("references") or [])
 
     # 8) إقرار الذكاء الاصطناعي
+    marks["ai"] = pdf.page_no() + 1
     _section(pdf, "إقرار استخدام الذكاء الاصطناعي",
              result.get("ai_disclosure")
              or "تم استخدام أدوات الذكاء الاصطناعي كمساعد في البحث والتنظيم "
                 "والصياغة وفق ضوابط وزارة التربية والتعليم. الطالب مسؤول عن مراجعة "
                 "كل المحتوى والبيانات والمراجع والتأكد من صحتها قبل التسليم.")
 
-    return pdf.output(dest="S").encode("latin-1") \
-        if isinstance(pdf.output(dest="S"), str) \
-        else bytes(pdf.output(dest="S"))
+    return pdf, marks
+
+
+def build_ministry_pdf_bytes(result):
+    """يبني PDF بنموذج الوزارة ويرجّع bytes — بفهرس فيه أرقام صفحات."""
+    font = _find_font()
+    # تمريرة أولى: نعرف أول صفحة لكل قسم
+    _, pages = _build_ministry_pdf(font, result)
+    # تمريرة تانية: نفس البناء بالظبط + أرقام الصفحات في الفهرس
+    pdf, _ = _build_ministry_pdf(font, result, pages=pages)
+    out = pdf.output(dest="S")
+    return out.encode("latin-1") if isinstance(out, str) else bytes(out)
