@@ -265,6 +265,7 @@ class ResearchEngine:
                           "questions": qs, "warnings": warnings,
                           "variation_index": int(data.get("variation_index") or 0)})
 
+        self._active_language = lang
         variation = int(state.get("variation_index") or 0)
         _vhint = self._variation_hint(variation)
         total_steps = 1 + len(team) + MAX_EXPAND_ROUNDS
@@ -831,6 +832,8 @@ Use a complete English cover and a fully English table of contents. Return valid
 {json.dumps(sentences, ensure_ascii=False, indent=1)}
 
 أرجع JSON فقط: {{"rewrites": [{{"old": "الجملة الأصلية بالحرف", "new": "الصياغة الجديدة"}}]}}"""
+        if str(getattr(self, "_active_language", "")).strip().lower() in ("english", "en", "en-us", "en-gb"):
+            prompt += "\\nRewrite in natural academic English only. Do not output Arabic script."
         res = self._call(prompt, 2400, ["rewrites"])
         mapping = {}
         for item in res.get("rewrites") or []:
@@ -865,6 +868,8 @@ Use a complete English cover and a fully English table of contents. Return valid
 المراجع الحالية مش متحققة. اقترح 5 مراجع أكاديمية حقيقية موجودة فعلًا (كتب أو مقالات محكمة) بصيغة APA 7،
 وكل مرجع لازم ينتهي برابط يعمل أو DOI حقيقي. ممنوع اختراع مرجع أو رابط.
 أرجع JSON فقط: {{"references": ["مرجع 1", "مرجع 2", "مرجع 3", "مرجع 4", "مرجع 5"]}}"""
+        if str(lang).strip().lower() in ("english", "en", "en-us", "en-gb"):
+            prompt += "\\nReturn every reference in English APA 7 format. Do not output Arabic script or Arabic placeholders."
         res = self._call(prompt, 900, ["references"])
         return [str(r).strip() for r in (res.get("references") or []) if str(r).strip()]
 
@@ -993,6 +998,7 @@ leave unknown role/executed_part fields empty. Do not use placeholder people suc
         _t = int(target_words or 650)
         _t2 = _t + 150
         prompt = f"""لدينا بحث فردي للطالب {student} في مشروع البكالوريا ({title}) لمادة {subject} باللغة {lang}.
+        # Language contract is appended below so the expansion cannot switch languages.
 السؤال الفرعي: {question}
 النص الحالي ({self._words(existing)} كلمة):
 {existing}
