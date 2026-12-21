@@ -141,7 +141,91 @@ class _PDF(FPDF):
         self.cell(0, 8, _shape(str(self.page_no())), align="C")
 
 
+def _is_english(data):
+    value = str(data.get("language") or (data.get("cover") or {}).get("language") or "").strip().lower()
+    return value in ("english", "en", "en-us", "en-gb")
+
+
+def _build_english_pdf(data):
+    """Render English documents as true left-to-right text without Arabic shaping."""
+    font_path = _pick_latin_font() or _pick_font()
+    pdf = _PDF(format="A4")
+    pdf.set_margins(18, 17, 18)
+    pdf.set_auto_page_break(True, margin=18)
+    pdf.add_font("DocFont", "", str(font_path))
+    pdf.add_page()
+
+    def line(text, size=11, bold=False, align="L", color=(25, 35, 50), gap=3):
+        text = _sanitize(text)
+        if not text.strip():
+            pdf.ln(gap)
+            return
+        pdf.set_font("DocFont", size=size)
+        pdf.set_text_color(*color)
+        pdf.multi_cell(0, 6.5 if size < 16 else 8, text, align=align)
+        if gap:
+            pdf.ln(gap)
+
+    cover = data.get("cover") or {}
+    line(cover.get("ministry") or "Ministry of Education and Technical Education",
+         15, align="C", color=(15, 82, 87), gap=8)
+    line(cover.get("grade", ""), 12, align="C")
+    line("Academic Year: " + str(cover.get("academic_year", "")), 11, align="C", gap=12)
+    line("Subject: " + str(data.get("subject", "")), 13, align="C", color=(15, 82, 87))
+    line(data.get("title", ""), 21, align="C", color=(15, 23, 42), gap=12)
+    line("Research Team", 13, align="C", color=(15, 82, 87))
+    for name in cover.get("team") or []:
+        line(str(name), 12, align="C", gap=1)
+    pdf.add_page()
+    line("Table of Contents", 17, color=(15, 82, 87), gap=6)
+    for index, item in enumerate(data.get("index") or [], 1):
+        line(f"{index}. {item}")
+    pdf.add_page()
+    line("Introduction", 17, color=(15, 82, 87))
+    line(data.get("introduction", ""), 11)
+    for index, section in enumerate(data.get("individual_research") or [], 1):
+        pdf.add_page()
+        line(f"Individual Research {index} — {section.get('student_name', '')}",
+             15, color=(15, 82, 87))
+        for key, label in (("question", "Research Question"), ("role", "Role"),
+                           ("executed_part", "Assigned Contribution")):
+            if section.get(key):
+                line(f"{label}: {section[key]}", 10, color=(71, 85, 105))
+        if section.get("heading"):
+            line(section["heading"], 13, color=(15, 82, 87))
+        for paragraph in section.get("paragraphs") or []:
+            line(paragraph, 11)
+        if section.get("key_points"):
+            line("Key Points", 12, color=(15, 82, 87))
+            for point in section["key_points"]:
+                line("• " + str(point), 10)
+    if str(data.get("practical_application") or "").strip():
+        pdf.add_page()
+        line("Practical Application", 17, color=(15, 82, 87))
+        line(data["practical_application"])
+    pdf.add_page()
+    line("Conclusion, Findings and Recommendations", 17, color=(15, 82, 87))
+    line(data.get("conclusion", ""))
+    pdf.add_page()
+    line("References", 17, color=(15, 82, 87))
+    flags = data.get("reference_flags") or []
+    if flags:
+        verified = sum(flag == "verified" for flag in flags)
+        line(f"Verified source links: {verified} of {len(flags)}", 9,
+             color=(100, 116, 139))
+    for index, ref in enumerate(data.get("references") or [], 1):
+        mark = " (Needs review)" if flags and index - 1 < len(flags) and flags[index - 1] == "needs_check" else ""
+        line(f"{index}. {ref}{mark}", 10)
+    if data.get("ai_disclosure"):
+        line("AI Use Disclosure", 13, color=(180, 83, 9))
+        line(data["ai_disclosure"], 10)
+    return bytes(pdf.output())
+
+
 def build_pdf_bytes(data):
+    if _is_english(data):
+        return _build_english_pdf(data)
+
     font_path = _pick_font()
     latin_path = _pick_latin_font()
 
