@@ -541,7 +541,7 @@ Use a complete English cover and a fully English table of contents. Return valid
             if intro_short:
                 emit(cur, total_steps, "توسيع المقدمة...")
                 try:
-                    txt = self._expand_text("المقدمة المشتركة", master.get("introduction", ""), 400)
+                    txt = self._expand_text("Introduction", master.get("introduction", ""), 400, lang)
                     if txt: master["introduction"] = txt
                 except QuotaExhausted:
                     warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
@@ -551,7 +551,7 @@ Use a complete English cover and a fully English table of contents. Return valid
             if concl_short:
                 emit(cur, total_steps, "توسيع الخلاصة...")
                 try:
-                    txt = self._expand_text("الخلاصة والنتائج والتوصيات", master.get("conclusion", ""), 400)
+                    txt = self._expand_text("Conclusion, Findings and Recommendations", master.get("conclusion", ""), 400, lang)
                     if txt: master["conclusion"] = txt
                 except QuotaExhausted:
                     warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
@@ -561,7 +561,7 @@ Use a complete English cover and a fully English table of contents. Return valid
             if prac_short:
                 emit(cur, total_steps, "توسيع التطبيق العملي...")
                 try:
-                    txt = self._expand_practical(title, subject, master.get("practical_application", ""))
+                    txt = self._expand_practical(title, subject, master.get("practical_application", ""), lang)
                     if txt: master["practical_application"] = txt
                 except QuotaExhausted:
                     warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
@@ -1015,7 +1015,7 @@ leave unknown role/executed_part fields empty. Do not use placeholder people suc
         new_sec["word_count"] = self._count_sec_words(new_sec)
         return new_sec
 
-    def _expand_text(self, kind, current_text, target_words=400):
+    def _expand_text(self, kind, current_text, target_words=400, lang="العربية"):
         prompt = f"""لدينا نص بعنوان ({kind}) في مشروع بحثي، وعدد كلماته الحالي {self._words(current_text)} كلمة.
 النص الحالي:
 {current_text}
@@ -1023,15 +1023,19 @@ leave unknown role/executed_part fields empty. Do not use placeholder people suc
 المطلوب: إعادة صياغته وتوسيعه ليصبح {target_words}-450 كلمة بأسلوب أكاديمي عربي طبيعي (جمل متفاوتة الطول، حجة متصلة)، دون تغيير المعنى.
 ممنوع العبارات الجاهزة: «في ختام هذا البحث»، «من الجدير بالذكر»، «لا شك أن»، «تجدر الإشارة إلى أن».
 أرجع JSON فقط: {{"text": "النص الموسع الكامل..."}}"""
+        if str(lang).strip().lower() in ("english", "en", "en-us", "en-gb"):
+            prompt += "\nWrite in fluent academic English only. Do not use Arabic script or Arabic labels."
         res = self._call(prompt, 2400, ["text"])
         return (res.get("text") or "").strip()
 
-    def _expand_practical(self, title, subject, current_practical):
+    def _expand_practical(self, title, subject, current_practical, lang="العربية"):
         prompt = f"""لدينا قسم "التطبيق العملي" في مشروع بحثي بعنوان ({title}) لمادة {subject}.
 النص الحالي ({self._words(current_practical)} كلمة):
 {current_practical}
 
 المطلوب: توسيعه ليصبح 220-280 كلمة نثر متصل بدون تعداد نقطي، يوضح منهج التطبيق (استبيان / مقابلة / تجربة / تحليل حالة) والعينة والأداة وخطوات التنفيذ والنتائج الفعلية بالأرقام (نِسَب/أعداد/حالات).
 أرجع JSON فقط: {{"text": "النص الموسع..."}}"""
+        if str(lang).strip().lower() in ("english", "en", "en-us", "en-gb"):
+            prompt += "\nWrite in English only. Do not invent data, results, or participants."
         res = self._call(prompt, 1400, ["text"])
         return (res.get("text") or "").strip()
