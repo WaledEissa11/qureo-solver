@@ -417,6 +417,22 @@ class ResearchEngine:
 "references":["مرجع 1 موثق كاملاً","مرجع 2 موثق كاملاً","مرجع 3 موثق كاملاً","مرجع 4 موثق كاملاً","مرجع 5 موثق كاملاً"],
 "slides":[{{"slide_title":"شريحة 1","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 2","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 3","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 4","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 5","bullets":["نقطة","نقطة","نقطة"]}},{{"slide_title":"شريحة 6","bullets":["نقطة","نقطة","نقطة"]}}]}}"""
 
+        if str(lang).strip().lower() in ("english", "en", "en-us", "en-gb"):
+            master_prompt += """
+
+ENGLISH-ONLY OUTPUT CONTRACT (MANDATORY):
+Write every user-facing field in natural, grammatically correct English: title, subject, main question,
+cover metadata, ministry/institution label, grade, academic year, index entries, introduction,
+conclusion, practical application, references, AI disclosure, slide titles and bullets.
+All student sections, headings, roles, executed_part, questions, key points, warnings intended for
+the document, and every later revision/expansion must remain English. Do not output Arabic script,
+Arabic labels, Arabic numerals, bilingual text, or Arabic placeholders anywhere in the research JSON.
+Preserve proper names as supplied; do not translate student names. Use neutral English equivalents
+for educational terms. Never invent student details: if role or executed_part is unknown, return an
+empty string rather than a generic or fabricated value. Never use sample identities such as John Doe.
+Use a complete English cover and a fully English table of contents. Return valid JSON only.
+"""
+
         master = state.get("master")
         if not master:
             master = self._call(
@@ -945,6 +961,14 @@ class ResearchEngine:
 
 أرجع JSON فقط:
 {{"student_name":"{student}","question":"{question}","heading":"عنوان البحث الفردي","role":"دور الطالب في الفريق (مثال: جمع المصادر وتحليل الاستبيان)","executed_part":"الجزء المكلّف به الطالب حسب توزيع الفريق (الطالب يراجعه)","paragraphs":[{_para_example}],"key_points":["نقطة 1","نقطة 2","نقطة 3","نقطة 4"]}}"""
+        if str(lang).strip().lower() in ("english", "en", "en-us", "en-gb"):
+            prompt += """
+
+ENGLISH-ONLY: Write every JSON string in fluent English, including heading, question, paragraphs,
+key_points, role and executed_part. Keep the supplied student's name unchanged. Do not use Arabic
+script or Arabic labels. Do not invent completed work, roles, measurements or personal details;
+leave unknown role/executed_part fields empty. Do not use placeholder people such as John Doe.
+"""
         _max_tok = 4000 if _t <= 900 else 6000
         sec = self._call(prompt, _max_tok, ["student_name", "paragraphs", "key_points"])
         sw = self._count_sec_words(sec)
@@ -976,6 +1000,8 @@ class ResearchEngine:
 المطلوب: إعادة كتابة البحث الفردي وتوسيعه ليصبح {_t}-{_t2} كلمة فعلياً (5-6 فقرات) مع 5 نقاط أساسية.
 أرجع JSON فقط:
 {{"student_name":"{student}","question":"{question}","heading":"{sec.get('heading', 'عنوان البحث الفردي')}","paragraphs":["فقرة 1...","فقرة 2...","فقرة 3...","فقرة 4..."],"key_points":["نقطة 1","نقطة 2","نقطة 3","نقطة 4"]}}"""
+        if str(lang).strip().lower() in ("english", "en", "en-us", "en-gb"):
+            prompt += "\\n\\nENGLISH-ONLY: Keep every returned field in English; do not introduce Arabic text, labels, or fabricated student details."
         new_sec = self._call(prompt, 4000, ["student_name", "paragraphs", "key_points"])
         for keep in ("role", "executed_part"):
             if not str(new_sec.get(keep) or "").strip() and str(sec.get(keep) or "").strip():
