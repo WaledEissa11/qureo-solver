@@ -2,6 +2,7 @@ import unittest
 from unittest.mock import patch
 
 import app
+import ai_providers
 import task_manager as tm
 from ai_providers import QuotaExhausted
 from research_engine import ResearchEngine
@@ -79,6 +80,19 @@ class TestSecretRedaction(unittest.TestCase):
     def test_redacts_telegram_bot_token(self):
         token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
         self.assertNotIn(token, tm.redact("telegram error: " + token))
+
+    def test_ai_log_redaction_covers_bearer_and_json_keys(self):
+        bearer = "Bearer sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+        api_key = "AIza" + "A" * 35
+        text = 'Authorization: ' + bearer + ' response={"api_key":"private-value"} ' + api_key
+        redacted = ai_providers.redact(text)
+        self.assertNotIn("sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", redacted)
+        self.assertNotIn("private-value", redacted)
+        self.assertNotIn(api_key, redacted)
+
+    def test_ai_log_redaction_covers_telegram_tokens(self):
+        token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
+        self.assertNotIn(token, ai_providers.redact("bot error " + token))
 
 
 class TestTunnelHostHardening(unittest.TestCase):
