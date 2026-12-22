@@ -243,11 +243,14 @@
     if (!overlay) {
       overlay = document.createElement('div');
       overlay.id = 'libOverlay';
-      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
-      overlay.innerHTML = '<div id="libBox" style="max-width:720px;width:100%;max-height:80vh;overflow:auto;background:#0b1220;border:1px solid #334155;border-radius:14px;padding:14px;color:#e2e8f0"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>📚 المكتبة والمهام المكتملة</b><button id="libClose" style="background:transparent;border:0;color:#94a3b8;font-size:18px;cursor:pointer">✕</button></div><div id="libBody">جاري التحميل…</div></div>';
+      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px;overscroll-behavior:contain';
+      overlay.setAttribute('role','presentation');
+      overlay.innerHTML = '<section id="libBox" role="dialog" aria-modal="true" aria-labelledby="libTitle" style="box-sizing:border-box;max-width:720px;width:100%;max-height:min(86vh,760px);display:flex;flex-direction:column;overflow:hidden;background:#0b1220;border:1px solid #475569;border-radius:18px;padding:0;color:#e2e8f0;box-shadow:0 24px 80px rgba(0,0,0,.55)"><header style="position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;background:#111b2b;border-bottom:1px solid #334155"><b id="libTitle" style="font-size:16px;color:#f8fafc">📚 المكتبة والمهام المكتملة</b><button id="libClose" type="button" aria-label="إغلاق المكتبة" style="display:inline-flex;align-items:center;justify-content:center;flex:0 0 44px;width:44px;height:44px;border:1px solid #64748b;border-radius:12px;background:#1e293b;color:#fff;font-size:24px;cursor:pointer">✕</button></header><div id="libBody" style="padding:14px 16px 18px;overflow:auto;overscroll-behavior:contain">جاري تحميل المكتبة…</div></section>';
       document.body.appendChild(overlay);
       document.getElementById('libClose').onclick = function () { overlay.remove(); };
       overlay.addEventListener('click', function (e) { if (e.target === overlay) overlay.remove(); });
+      overlay.addEventListener('keydown', function (e) { if (e.key === 'Escape') overlay.remove(); });
+      document.getElementById('libClose').focus();
     }
     var body = document.getElementById('libBody');
     body.innerHTML = 'جاري التحميل…';
@@ -260,7 +263,7 @@
       html += '<div style="font-weight:800;margin:6px 0">المكتبة الجاهزة</div>';
       if (!projs.length) {
         html += '<div style="font-size:13px;color:#cbd5e1;margin-bottom:4px">مفيش مشاريع جاهزة لسه</div>';
-        html += '<div style="font-size:11px;color:#94a3b8;margin-bottom:8px">هتلاقي هنا النسخ اللي بتتولد تلقائيًا</div>';
+        html += '<div style="font-size:13px;line-height:1.7;color:#cbd5e1;margin-bottom:10px">لا توجد نسخ جاهزة حاليًا. ستظهر هنا الأبحاث المتاحة تلقائيًا بعد تجهيزها.</div>';
       } else {
         projs.forEach(function (pr) {
           html += '<div style="border:1px solid #334155;border-radius:10px;padding:8px;margin-bottom:6px">';
