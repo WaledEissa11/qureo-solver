@@ -1,4 +1,5 @@
 """tests/test_style_and_sources.py — الأسلوب البشري والمصادر الحقيقية."""
+import socket
 import unittest
 from unittest import mock
 
@@ -56,6 +57,17 @@ class FakeResponse:
 
 
 class TestSourceCheck(unittest.TestCase):
+    def setUp(self):
+        # example.org is reserved for documentation; give test fixtures a
+        # deterministic public DNS answer without changing production checks.
+        self.dns = mock.patch(
+            "source_check.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                          ("93.184.216.34", 443))],
+        )
+        self.dns.start()
+        self.addCleanup(self.dns.stop)
+
     def test_extracts_doi_and_url(self):
         self.assertEqual(source_check.extract_locator("x doi:10.1038/nature12373 y"), ("doi", "10.1038/nature12373"))
         self.assertEqual(source_check.extract_locator("see https://example.org/a."), ("url", "https://example.org/a"))
@@ -86,6 +98,20 @@ class TestSourceCheck(unittest.TestCase):
         self.assertEqual(len(res["errored"]), 1)
         self.assertEqual(len(res["dropped"]), 0)
 
+    def test_dns_resolution_failure_is_error_and_offline(self):
+        with mock.patch(
+            "source_check.socket.getaddrinfo",
+            side_effect=socket.gaierror("temporary DNS failure"),
+        ):
+            result = source_check.check_references([
+                "A (2020). DNS unavailable. https://unresolved.example.org"
+            ])
+        self.assertEqual(result["mode"], "offline")
+        self.assertEqual(len(result["errored"]), 1)
+        self.assertEqual(len(result["blocked"]), 0)
+        self.assertEqual(len(result["dropped"]), 0)
+        self.assertEqual(result["details"][0]["status"], "error")
+
     def test_blocked_site_is_kept_for_review_not_dropped(self):
         def fake_get(url, **kw):
             return FakeResponse(403 if "blocked" in url else 200, url)
@@ -104,6 +130,13 @@ class TestGenerationGates(unittest.TestCase):
     """The gate that stops AI-shaped text and unverifiable sources."""
 
     def setUp(self):
+        self.dns = mock.patch(
+            "source_check.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                          ("93.184.216.34", 443))],
+        )
+        self.dns.start()
+        self.addCleanup(self.dns.stop)
         import research_engine
         self.re = research_engine
         self.chain = mock.Mock()

@@ -10,6 +10,7 @@
 """
 import io
 import json
+import os
 import re
 import socket
 import subprocess
@@ -465,16 +466,41 @@ class TestReferenceStatusClasses(TempDB):
 
     @classmethod
     def setUpClass(cls):
+        cls._old_test_flag = os.environ.get("BAHTHLAB_TEST_ALLOW_LOCAL")
+        os.environ["BAHTHLAB_TEST_ALLOW_LOCAL"] = "1"
         cls.other = start_ref_server()
         cls.server = start_ref_server()
         _RefHandler.other_port = cls.other.server_address[1]
         cls.port = cls.server.server_address[1]
 
+        # Test-only exception: allow only the two ephemeral loopback ports
+        # owned by these acceptance servers. Production source_check is untouched.
+        cls._production_url_guard = staticmethod(source_check._is_public_http_url)
+        allowed_ports = {cls.port, cls.other.server_address[1]}
+
+        def test_url_guard(url):
+            parsed = source_check.urlsplit(str(url))
+            if (os.environ.get("BAHTHLAB_TEST_ALLOW_LOCAL") == "1"
+                    and parsed.hostname == "127.0.0.1"
+                    and parsed.port in allowed_ports):
+                return True
+            return cls._production_url_guard(url)
+
+        cls._guard_patch = mock.patch.object(
+            source_check, "_is_public_http_url", side_effect=test_url_guard
+        )
+        cls._guard_patch.start()
+
     @classmethod
     def tearDownClass(cls):
+        cls._guard_patch.stop()
         for srv in (cls.server, cls.other):
             srv.shutdown()
             srv.server_close()
+        if cls._old_test_flag is None:
+            os.environ.pop("BAHTHLAB_TEST_ALLOW_LOCAL", None)
+        else:
+            os.environ["BAHTHLAB_TEST_ALLOW_LOCAL"] = cls._old_test_flag
 
     def setUp(self):
         super().setUp()
@@ -531,12 +557,75 @@ class TestReferenceStatusClasses(TempDB):
         self.assertIn("reason", res)
         self.note(status=res["status"], timeout="0.4s", reason=res["reason"][:50])
 
-    def test_redirect_final_destination_is_recorded(self):
+    def test_redirect_to_localhost_is_blocked_before_second_request(self):
+        before = _RefHandler.served
         res = self.check("/redirect")
-        self.assertEqual(res["status"], "verified")
-        self.assertIn(f":{self.other.server_address[1]}/ok", res["final_url"])
-        self.assertNotIn(f"127.0.0.1:{self.port}", res["final_url"])
-        self.note(status=res["status"], final_url=res["final_url"])
+        self.assertEqual(res["status"], "blocked")
+        self.assertEqual(_RefHandler.served - before, 1,
+                         "التحويل المحلي اترفض قبل أي طلب للوجهة")
+        self.assertIn("محلي", res["reason"])
+        self.note(status=res["status"], destination="localhost", second_request_sent=False)
+
+    def test_private_ip_redirects_are_blocked_before_second_request(self):
+        for destination in ("http://192.168.1.10/private",
+                            "http://10.0.0.7/private",
+                            "http://127.0.0.1:1/private"):
+            with self.subTest(destination=destination):
+                response = mock.Mock(status_code=302, url=self.url("/start"),
+                                     headers={"Location": destination})
+                with mock.patch.object(source_check.requests, "get", return_value=response) as get:
+                    result = source_check.check_one(
+                        f"مرجع (2020). {self.url('/start')}", timeout=0.2
+                    )
+                self.assertEqual(result["status"], "blocked")
+                self.assertEqual(get.call_count, 1,
+                                 "لازم نرفض الوجهة قبل إرسال الطلب الثاني")
+                self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        self.note(destinations=3, blocked=3, follow_up_requests=0)
+
+    def test_local_and_private_targets_are_rejected_by_production_guard(self):
+        guard = source_check._is_public_http_url
+        targets = (
+            "http://localhost/",
+            "http://localhost.local/",
+            "http://192.168.1.10/",
+            "http://10.0.0.7/",
+            "http://172.16.0.5/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://127.0.0.1:1/",
+            "http://[::1]/",
+        )
+        for url in targets:
+            with self.subTest(url=url):
+                self.assertFalse(guard(url), url)
+
+        with mock.patch.object(
+            source_check.socket, "getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                          ("10.12.0.9", 443))],
+        ):
+            self.assertFalse(guard("https://public-name.example.org/"))
+
+        self.note(targets=len(targets) + 1, rejected=len(targets) + 1)
+
+    def test_redirect_to_public_name_resolving_private_is_blocked(self):
+        destination = "https://redirect-private.example.org/secret"
+        response = mock.Mock(status_code=302, url=self.url("/start"),
+                             headers={"Location": destination})
+        with mock.patch.object(
+            source_check.socket, "getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                          ("192.168.4.20", 443))],
+        ), mock.patch.object(
+            source_check.requests, "get", return_value=response
+        ) as get:
+            result = source_check.check_one(
+                f"مرجع (2020). {self.url('/start')}", timeout=0.2
+            )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(get.call_count, 1)
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        self.note(destination=destination, blocked=True, follow_up_requests=0)
 
     def test_cross_host_redirect_is_not_flagged(self):
         self.skipTest("مش منفّذ: الوجهة النهائية بتتسجل في final_url بس، ومفيش علامة "
@@ -574,13 +663,34 @@ class TestCheckSourcesNetworkCost(TempDB):
 
     @classmethod
     def setUpClass(cls):
+        cls._old_test_flag = os.environ.get("BAHTHLAB_TEST_ALLOW_LOCAL")
+        os.environ["BAHTHLAB_TEST_ALLOW_LOCAL"] = "1"
         cls.server = start_ref_server()
         cls.port = cls.server.server_address[1]
+        cls._production_url_guard = staticmethod(source_check._is_public_http_url)
+
+        def test_url_guard(url):
+            parsed = source_check.urlsplit(str(url))
+            if (os.environ.get("BAHTHLAB_TEST_ALLOW_LOCAL") == "1"
+                    and parsed.hostname == "127.0.0.1"
+                    and parsed.port == cls.port):
+                return True
+            return cls._production_url_guard(url)
+
+        cls._guard_patch = mock.patch.object(
+            source_check, "_is_public_http_url", side_effect=test_url_guard
+        )
+        cls._guard_patch.start()
 
     @classmethod
     def tearDownClass(cls):
+        cls._guard_patch.stop()
         cls.server.shutdown()
         cls.server.server_close()
+        if cls._old_test_flag is None:
+            os.environ.pop("BAHTHLAB_TEST_ALLOW_LOCAL", None)
+        else:
+            os.environ["BAHTHLAB_TEST_ALLOW_LOCAL"] = cls._old_test_flag
 
     def _run_with_counter(self, check_on):
         database.set_setting("check_sources", "1" if check_on else "0")
@@ -702,17 +812,19 @@ class TestInternetCut(TempDB):
         self.note(task=task_id, status=task["status"], error=(task["error"] or "")[:45], has_result=("result" in data))
 
     def test_network_cut_during_source_check_keeps_references(self):
-        # بورت مقفول = كل الطلبات بتفشل زي ما النت بيقطع
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        dead_port = sock.getsockname()[1]
-        sock.close()
-        refs = [f"مرجع (2020). http://127.0.0.1:{dead_port}/x"]
-        res = source_check.check_references(refs, timeout=0.5)
+        # استخدم اسمًا عامًا مع فشل DNS صريح؛ لا تستخدم loopback لأن الجارد
+        # لازم يرفضه كعنوان محظور قبل محاولة الاتصال.
+        refs = ["مرجع (2020). https://network-cut.example.org/x"]
+        with mock.patch(
+            "source_check.socket.getaddrinfo",
+            side_effect=socket.gaierror("simulated network/DNS outage"),
+        ):
+            res = source_check.check_references(refs, timeout=0.5)
         self.assertEqual(res["mode"], "offline")
         self.assertEqual(len(res["errored"]), 1)
         self.assertEqual(len(res["dropped"]), 0, "انقطاع النت مش دليل إن المرجع ميت")
-        self.note(dead_port=dead_port, mode=res["mode"], errored=len(res["errored"]), dropped=len(res["dropped"]))
+        self.note(host="network-cut.example.org", mode=res["mode"],
+                  errored=len(res["errored"]), dropped=len(res["dropped"]))
 
 
 # --------------------------------------------------------------------------
@@ -1114,7 +1226,7 @@ class TestRealDatabaseUntouched(Case):
         out = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 0, out[-600:])
         self.assertIn("OK", proc.stderr)
-        self.assertIn("RAN=67", proc.stdout)
+        self.assertIn("RAN=68", proc.stdout)
         settings_seen = [ln for ln in proc.stdout.splitlines() if ln.startswith("SETTINGS=")]
         self.assertEqual(settings_seen, ["SETTINGS={}"], "التستات شافت إعدادات مش افتراضية")
         self.assertTrue(temp_exists, "القاعدة المؤقتة ما اتعملتش — التستات كتبت فين؟")
@@ -1133,7 +1245,7 @@ class TestRealDatabaseUntouched(Case):
                   db_hash_match=report["files_match"]["db"],
                   wal_hash_match=report["files_match"]["wal"],
                   shm_hash_match=report["files_match"]["shm"],
-                  old_suite_ran=67,
+                  old_suite_ran=68,
                   settings_seen="{}",
                   temp_db_initialised=True,
                   temp_db_rows={"tasks": temp_after["counts"].get("tasks"),
