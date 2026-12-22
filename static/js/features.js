@@ -243,14 +243,34 @@
     if (!overlay) {
       overlay = document.createElement('div');
       overlay.id = 'libOverlay';
-      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
-      overlay.innerHTML = '<div id="libBox" style="max-width:720px;width:100%;max-height:80vh;overflow:auto;background:#0b1220;border:1px solid #334155;border-radius:14px;padding:14px;color:#e2e8f0"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>📚 المكتبة والمهام المكتملة</b><button id="libClose" style="background:transparent;border:0;color:#94a3b8;font-size:18px;cursor:pointer">✕</button></div><div id="libBody">جاري التحميل…</div></div>';
+      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px';
+      overlay.innerHTML = '<section id="libBox" role="dialog" aria-modal="true" aria-labelledby="libTitle" tabindex="-1" style="max-width:720px;width:100%;max-height:88vh;overflow:auto;overscroll-behavior:contain;background:#0b1220;border:1px solid #475569;border-radius:18px;padding:16px;color:#e2e8f0;box-shadow:0 24px 80px rgba(0,0,0,.5)"><header style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px"><b id="libTitle" style="font-size:16px;color:#f8fafc">📚 المكتبة والمهام المكتملة</b><button id="libClose" type="button" aria-label="إغلاق نافذة المكتبة" style="width:44px;height:44px;min-width:44px;border:1px solid #475569;border-radius:12px;background:#172033;color:#f8fafc;font-size:24px;cursor:pointer">✕</button></header><div id="libBody" role="status" aria-live="polite" style="font-size:14px;color:#e2e8f0">جاري تحميل المكتبة…</div></section>';
       document.body.appendChild(overlay);
-      document.getElementById('libClose').onclick = function () { overlay.remove(); };
-      overlay.addEventListener('click', function (e) { if (e.target === overlay) overlay.remove(); });
+      var libTrigger = document.getElementById('btnLibrary');
+      var closeLibrary = function () {
+        overlay.remove();
+        document.body.style.overflow = '';
+        document.removeEventListener('keydown', onLibraryKeydown);
+        if (libTrigger) libTrigger.focus();
+      };
+      var onLibraryKeydown = function (e) {
+        if (e.key === 'Escape') { closeLibrary(); return; }
+        if (e.key !== 'Tab') return;
+        var focusable = overlay.querySelectorAll('button:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])');
+        if (!focusable.length) { e.preventDefault(); return; }
+        var first = focusable[0], last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+      };
+      document.getElementById('libClose').onclick = closeLibrary;
+      overlay.addEventListener('click', function (e) { if (e.target === overlay) closeLibrary(); });
+      document.addEventListener('keydown', onLibraryKeydown);
+      document.body.style.overflow = 'hidden';
+      document.getElementById('libClose').focus();
     }
     var body = document.getElementById('libBody');
-    body.innerHTML = 'جاري التحميل…';
+    body.setAttribute('aria-busy', 'true');
+    body.innerHTML = '<div style="display:flex;align-items:center;gap:10px;padding:18px;color:#e2e8f0" role="status"><span aria-hidden="true" style="width:18px;height:18px;border:2px solid #475569;border-top-color:#a78bfa;border-radius:50%;display:inline-block;animation:libSpin .8s linear infinite"></span>جاري تحميل المكتبة…</div>';
     try {
       var results = await Promise.all([_origFetch('/api/library'), _origFetch('/api/tasks')]);
       var lib = await results[0].json();
@@ -260,7 +280,7 @@
       html += '<div style="font-weight:800;margin:6px 0">المكتبة الجاهزة</div>';
       if (!projs.length) {
         html += '<div style="font-size:13px;color:#cbd5e1;margin-bottom:4px">مفيش مشاريع جاهزة لسه</div>';
-        html += '<div style="font-size:11px;color:#94a3b8;margin-bottom:8px">هتلاقي هنا النسخ اللي بتتولد تلقائيًا</div>';
+        html += '<div style="font-size:13px;line-height:1.7;color:#cbd5e1;margin-bottom:8px">لا توجد مشاريع جاهزة في المكتبة حاليًا. ستظهر هنا المشاريع المتاحة فور تجهيزها.</div>';
       } else {
         projs.forEach(function (pr) {
           html += '<div style="border:1px solid #334155;border-radius:10px;padding:8px;margin-bottom:6px">';
@@ -269,9 +289,9 @@
           (pr.variants || []).forEach(function (vid, i) {
             var m = String(vid).match(/_v(\d+)$/);
             var vnum = m ? m[1] : i;
-            html += '<button data-lib-view="' + pr.id + '" data-lib-v="' + vnum + '" style="padding:4px 8px;border-radius:8px;border:1px solid #22c55e;background:#052e16;color:#86efac;font-size:12px;cursor:pointer">عرض نسخة ' + (i + 1) + '</button>';
-            html += '<button data-lib-pdf="' + pr.id + '" data-lib-v="' + vnum + '" style="padding:4px 8px;border-radius:8px;border:1px solid #f59e0b;background:#1c1917;color:#fcd34d;font-size:12px;cursor:pointer">PDF وزاري</button>';
-            html += '<button data-lib-docx="' + pr.id + '" data-lib-v="' + vnum + '" style="padding:4px 8px;border-radius:8px;border:1px solid #3b82f6;background:#0b1e3a;color:#93c5fd;font-size:12px;cursor:pointer">Word</button>';
+            html += '<button data-lib-view="' + pr.id + '" data-lib-v="' + vnum + '" style="min-height:44px;padding:10px 12px;border-radius:8px;border:1px solid #22c55e;background:#052e16;color:#bbf7d0;font-size:13px;cursor:pointer">عرض نسخة ' + (i + 1) + '</button>';
+            html += '<button data-lib-pdf="' + pr.id + '" data-lib-v="' + vnum + '" style="min-height:44px;padding:10px 12px;border-radius:8px;border:1px solid #f59e0b;background:#1c1917;color:#fde68a;font-size:13px;cursor:pointer">PDF وزاري</button>';
+            html += '<button data-lib-docx="' + pr.id + '" data-lib-v="' + vnum + '" style="min-height:44px;padding:10px 12px;border-radius:8px;border:1px solid #3b82f6;background:#0b1e3a;color:#bfdbfe;font-size:13px;cursor:pointer">Word</button>';
           });
           html += '</div></div>';
         });
@@ -287,6 +307,7 @@
         html += '</div>';
       });
       body.innerHTML = html;
+      body.removeAttribute('aria-busy');
 
       body.querySelectorAll('[data-lib-view]').forEach(function (b) {
         b.onclick = async function () {
@@ -335,7 +356,8 @@
         };
       });
     } catch (e) {
-      body.innerHTML = '<div style="color:#f87171">تعذر تحميل المكتبة</div>';
+      body.removeAttribute('aria-busy');
+      body.innerHTML = '<div role="alert" style="color:#fecaca;background:#450a0a;border:1px solid #7f1d1d;border-radius:10px;padding:14px;font-size:13px">تعذر تحميل المكتبة الآن. تحقق من الاتصال وحاول مرة أخرى.</div>';
     }
   }
 
