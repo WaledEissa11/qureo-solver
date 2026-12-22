@@ -56,6 +56,11 @@ class FakeResponse:
 
 
 class TestSourceCheck(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_extracts_doi_and_url(self):
         self.assertEqual(source_check.extract_locator("x doi:10.1038/nature12373 y"), ("doi", "10.1038/nature12373"))
         self.assertEqual(source_check.extract_locator("see https://example.org/a."), ("url", "https://example.org/a"))
@@ -95,12 +100,45 @@ class TestSourceCheck(unittest.TestCase):
         self.assertEqual(len(res["blocked"]), 1)
         self.assertEqual(len(res["dropped"]), 0)
 
+    def test_local_and_credential_urls_are_rejected(self):
+        self.assertFalse(source_check._is_public_http_url("http://127.0.0.1/admin"))
+        self.assertFalse(source_check._is_public_http_url("http://localhost/"))
+        self.assertFalse(source_check._is_public_http_url("http://user:pass@example.org/"))
+        self.assertFalse(source_check._is_public_http_url("file:///etc/passwd"))
+        self.assertFalse(source_check._is_public_http_url("http://192.168.1.10/"))
+
+    def test_dns_resolving_to_private_address_is_rejected(self):
+        with mock.patch.object(source_check.socket, "getaddrinfo",
+                               return_value=[(None, None, None, None, ("10.0.0.5", 443))]):
+            self.assertFalse(source_check._is_public_http_url("https://research.example.org/paper"))
+
+    def test_redirect_to_local_service_is_blocked(self):
+        class RedirectResponse(FakeResponse):
+            def __init__(self, status_code, url, location):
+                super().__init__(status_code, url)
+                self.headers = {"Location": location}
+
+        def fake_get(url, **kw):
+            return RedirectResponse(302, url, "http://127.0.0.1/admin")
+
+        with mock.patch.object(source_check, "_is_public_http_url",
+                               side_effect=lambda url: "127.0.0.1" not in url), \\
+             mock.patch.object(source_check.requests, "get", side_effect=fake_get) as get:
+            result = source_check.check_one("A (2020). Reference. https://public.example.org/paper")
+
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(get.call_count, 1)
+
     def test_dedupe_and_apa_shape(self):
         self.assertEqual(source_check.dedupe(["a (2020)", "a (2020)", "b (2021)"]), ["a (2020)", "b (2021)"])
         self.assertEqual(len(source_check.apa_shape_issues(["قصير", "Smith, J. (2020). A long enough title."])), 1)
 
 
 class TestGenerationGates(unittest.TestCase):
+    def setUp(self):
+        safe_patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
+        safe_patcher.start()
+        self.addCleanup(safe_patcher.stop)
     """The gate that stops AI-shaped text and unverifiable sources."""
 
     def setUp(self):
