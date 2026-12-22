@@ -158,7 +158,7 @@
         html += '<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">';
         html += '<button data-use="' + v.task_id + '" style="padding:4px 10px;border-radius:8px;border:1px solid #22c55e;background:#052e16;color:#86efac;font-size:12px;cursor:pointer">استخدم هذه النسخة</button>';
         html += '<button data-minp="' + v.task_id + '" style="padding:4px 10px;border-radius:8px;border:1px solid #f59e0b;background:#1c1917;color:#fcd34d;font-size:12px;cursor:pointer">PDF قالب الوزارة</button>';
-        html += '<button data-docx="' + v.task_id + '" style="padding:4px 10px;border-radius:8px;border:1px solid #3b82f6;background:#0b1e3a;color:#93c5fd;font-size:12px;cursor:pointer">Word</button>';
+        html += '<button data-docx="' + v.task_id + '" style="padding:4px 10px;border-radius:8px;border:1px solid #a855f7;background:#1e1035;color:#e9d5ff;font-size:12px;cursor:pointer">Word</button>';
         html += '</div>';
       } else {
         html += '<div style="font-size:12px;color:#f87171;margin-top:4px">' + esc(v.error || v.status || 'غير مكتملة') + '</div>';
@@ -233,7 +233,7 @@
     var b = document.createElement('button');
     b.id = 'btnLibrary';
     b.textContent = '📚 المكتبة';
-    b.style.cssText = 'position:fixed;bottom:86px;left:12px;z-index:9998;padding:6px 12px;border-radius:12px;border:1px solid #7c3aed;background:#1e1b4b;color:#ddd6fe;font-size:13px;font-weight:700;cursor:pointer';
+    b.style.cssText = 'position:fixed;bottom:calc(78px + env(safe-area-inset-bottom));left:12px;z-index:9997;padding:10px 14px;border-radius:12px;border:1px solid #7c3aed;background:#1e1b4b;color:#ddd6fe;font-size:13px;font-weight:700;cursor:pointer';
     b.onclick = openLibraryModal;
     document.body.appendChild(b);
   }
@@ -291,7 +291,7 @@
             var vnum = m ? m[1] : i;
             html += '<button data-lib-view="' + pr.id + '" data-lib-v="' + vnum + '" style="min-height:44px;padding:10px 12px;border-radius:8px;border:1px solid #22c55e;background:#052e16;color:#bbf7d0;font-size:13px;cursor:pointer">عرض نسخة ' + (i + 1) + '</button>';
             html += '<button data-lib-pdf="' + pr.id + '" data-lib-v="' + vnum + '" style="min-height:44px;padding:10px 12px;border-radius:8px;border:1px solid #f59e0b;background:#1c1917;color:#fde68a;font-size:13px;cursor:pointer">PDF وزاري</button>';
-            html += '<button data-lib-docx="' + pr.id + '" data-lib-v="' + vnum + '" style="min-height:44px;padding:10px 12px;border-radius:8px;border:1px solid #3b82f6;background:#0b1e3a;color:#bfdbfe;font-size:13px;cursor:pointer">Word</button>';
+            html += '<button data-lib-docx="' + pr.id + '" data-lib-v="' + vnum + '" style="min-height:44px;padding:10px 12px;border-radius:8px;border:1px solid #a855f7;background:#1e1035;color:#e9d5ff;font-size:13px;cursor:pointer">Word</button>';
           });
           html += '</div></div>';
         });

@@ -43,7 +43,7 @@
           h+='<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">';
           h+='<button data-use="'+v.task_id+'" style="padding:4px 10px;border-radius:8px;border:1px solid #22c55e;background:#052e16;color:#86efac;font-size:12px;cursor:pointer">استخدم هذه النسخة</button>';
           h+='<button data-minp="'+v.task_id+'" style="padding:4px 10px;border-radius:8px;border:1px solid #f59e0b;background:#1c1917;color:#fcd34d;font-size:12px;cursor:pointer">PDF قالب الوزارة</button>';
-          h+='<button data-docx="'+v.task_id+'" style="padding:4px 10px;border-radius:8px;border:1px solid #3b82f6;background:#0b1e3a;color:#93c5fd;font-size:12px;cursor:pointer">Word</button></div>';
+          h+='<button data-docx="'+v.task_id+'" style="padding:4px 10px;border-radius:8px;border:1px solid #a855f7;background:#1e1035;color:#e9d5ff;font-size:12px;cursor:pointer">Word</button></div>';
         }else{h+='<div style="color:#f87171;font-size:12px">'+esc(v.error||v.status)+'</div>';}
         h+='</div>';
       });

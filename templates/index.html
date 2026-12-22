@@ -101,22 +101,26 @@
       <h2 class="font-extrabold text-lg">غرفة العمليات</h2>
       <span id="rStatusBadge" class="badge b-mute">جاهز</span>
     </div>
-    <div class="flex justify-between text-[10.5px] text-gray-400 mb-1 font-code"><span>PROGRESS</span><span id="rPct">0%</span></div>
+    <div class="flex justify-between text-[10.5px] text-gray-400 mb-1 font-code"><span>التقدم</span><span id="rPct">0%</span></div>
     <div class="pbar mb-2"><i id="rBar"></i></div>
     <div id="rStep" class="text-xs text-purple-300 mb-3 min-h-[18px]">في انتظار بدء التوليد...</div>
     <div id="rErrBox" class="hidden mb-3 rounded-xl border border-red-500/30 bg-red-900/20 px-3 py-2 text-[11.5px] text-red-200 items-center justify-between gap-2 flex">
       <span id="rErrText" class="flex-1 break-words"></span>
       <button id="rRetryBtn" onclick="retryResearch()" class="btn btn-ghost px-3 py-1.5 rounded-lg text-[11px] font-bold text-red-200 border-red-500/40 shrink-0">إعادة المحاولة</button>
     </div>
-    <div class="term flex flex-col overflow-hidden flex-1" style="min-height:240px">
+    <div id="opsTerm" class="term flex flex-col overflow-hidden flex-1" style="min-height:200px">
       <div class="term-head">
         <span class="dot bg-red-500/80"></span><span class="dot bg-yellow-500/80"></span><span class="dot bg-green-500/80"></span>
-        <span class="text-[10.5px] text-gray-500 font-code mr-1">agent.log</span>
+        <span class="text-[10.5px] text-gray-500 font-code mr-1">سجل التنفيذ</span>
         <button id="rResumeBtn" onclick="resumeResearch()" class="hidden ms-auto text-[11px] font-bold text-green-300 bg-green-900/40 border border-green-500/40 rounded-lg px-2.5 py-1">▶ استئناف</button>
         <button id="rStopBtn" onclick="stopResearch()" class="hidden ms-auto text-[11px] font-bold text-red-300 bg-red-900/40 border border-red-500/40 rounded-lg px-2.5 py-1">■ إيقاف</button>
       </div>
       <div id="rLogs" class="p-3 overflow-y-auto font-code text-gray-300 flex-1" style="max-height:280px">
-        <div class="logline text-gray-600">&gt; في انتظار الأوامر...</div>
+        <div class="bh-idle">
+          <div class="bh-idle-ico">🛰️</div>
+          <div class="bh-idle-t">غرفة العمليات جاهزة</div>
+          <div class="bh-idle-s">املأ بيانات البحث واضغط «توليد المشروع الآن»، وهنا هيظهر سجل التنفيذ خطوة بخطوة.</div>
+        </div>
       </div>
     </div>
   </div>
@@ -140,27 +144,27 @@
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <button id="btnDownloadPDF" onclick="downloadPDFSmart()" class="btn group relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-red-700 to-red-900 border border-red-500/50 hover:border-red-400 transition-all shadow-lg shadow-red-900/30 text-right">
+        <button id="btnDownloadPDF" onclick="downloadPDFSmart()" class="btn group relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-amber-500 to-amber-700 border border-amber-400/60 hover:border-amber-300 transition-all shadow-lg shadow-amber-900/30 text-right">
           <div class="flex items-center gap-3">
             <div class="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center text-2xl shrink-0">📄</div>
             <div class="flex-1 min-w-0">
               <div class="font-extrabold text-white text-base">تحميل PDF</div>
-              <div class="text-[10.5px] text-red-200">جاهز — اضغط للتحميل</div>
+              <div class="text-[10.5px] text-amber-100">جاهز — اضغط للتحميل</div>
             </div>
-            <svg class="w-5 h-5 text-red-200 opacity-70 group-hover:opacity-100" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <svg class="w-5 h-5 text-amber-100 opacity-70 group-hover:opacity-100" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v12m0 0l-4-4m4 4l4-4M4 20h16"/>
             </svg>
           </div>
         </button>
 
-        <button id="btnDownloadWord" onclick="downloadWordSmart()" class="btn group relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-blue-700 to-blue-900 border border-blue-500/50 hover:border-blue-400 transition-all shadow-lg shadow-blue-900/30 text-right">
+        <button id="btnDownloadWord" onclick="downloadWordSmart()" class="btn group relative overflow-hidden rounded-2xl p-4 bg-gradient-to-br from-purple-600 to-purple-900 border border-purple-400/60 hover:border-purple-300 transition-all shadow-lg shadow-purple-900/30 text-right">
           <div class="flex items-center gap-3">
             <div class="w-11 h-11 rounded-xl bg-white/10 flex items-center justify-center text-2xl shrink-0">📝</div>
             <div class="flex-1 min-w-0">
               <div class="font-extrabold text-white text-base">تحميل Word</div>
-              <div class="text-[10.5px] text-blue-200">قابل للتعديل (.docx)</div>
+              <div class="text-[10.5px] text-purple-200">قابل للتعديل (.docx)</div>
             </div>
-            <svg class="w-5 h-5 text-blue-200 opacity-70 group-hover:opacity-100" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <svg class="w-5 h-5 text-purple-200 opacity-70 group-hover:opacity-100" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v12m0 0l-4-4m4 4l4-4M4 20h16"/>
             </svg>
           </div>
@@ -212,8 +216,9 @@
 <div id="statsGrid" class="grid grid-cols-2 md:grid-cols-3 gap-3"></div>
 </section>
 <section id="v-settings" class="hidden">
+<div class="max-w-2xl mx-auto">
 <h2 class="text-xl font-extrabold gold mb-4">الإعدادات</h2>
-<div class="glass rounded-2xl p-5 max-w-xl">
+<div class="glass rounded-2xl p-5">
   <label class="block text-[13px] font-bold mb-1">أسماء الفريق الافتراضية</label>
   <input id="sTeam" class="field mb-3" placeholder="Walid, محمد, سارة, عمر, ليلى">
   <label class="block text-[13px] font-bold mb-1">المادة الافتراضية</label>
@@ -235,6 +240,7 @@
   </label>
   <p class="text-[10.5px] text-gray-500 mb-3">بيستهلك طلبات نت: حوالي 1.5 ثانية على نت سريع (12 مرجع = 11 طلب)، وممكن توصل 6 ثواني لو النت ضعيف. اقفله لو المفتاح محدود وراجع المراجع بنفسك.</p>
   <button onclick="saveSettings()" class="btn btn-royal w-full py-3 rounded-xl font-extrabold">حفظ الإعدادات</button>
+</div>
 </div>
 </section>
 </main>
@@ -331,6 +337,7 @@
 #mrwl-gate h1 { margin: 4px 0 6px; font-size: 24px; }
 #mrwl-gate h2 { margin: 4px 0 10px; font-size: 20px; }
 #mrwl-gate .mrwl-line { margin: 6px 0 18px; font-size: 17px; line-height: 1.7; color: #efe6ff; }
+#mrwl-gate .mrwl-tag { margin: 0 0 10px; font-size: 13.5px; line-height: 1.7; color: #c9b8f5; }
 #mrwl-gate .mrwl-sub { margin: 0 0 18px; font-size: 16px; color: #c9b8f5; letter-spacing: .5px; }
 #mrwl-gate .mrwl-note { margin: 0 0 14px; font-size: 13px; color: #b9a8e4; line-height: 1.6; }
 
@@ -383,6 +390,7 @@
     <div class="mrwl-brand">𝑴𝑨𝑹𝑾𝑨𝑳</div>
 
     <section class="mrwl-step" id="mrwl-step-start">
+      <p class="mrwl-tag" data-i18n="startTag">استوديو بحث البكالوريا: اكتب عنوان البحث وبيانات فريقك، ونولّد لك مشروع كامل جاهز للتحميل PDF و Word.</p>
       <p class="mrwl-line" data-i18n="startLine">اضغط «ستارت» للدخول إلى موقعنا</p>
       <button class="mrwl-btn" id="mrwl-start" type="button" data-i18n="startBtn">ستارت</button>
     </section>
@@ -453,6 +461,7 @@
     ar: {
       lang: "English",
       startLine: "اضغط «ستارت» للدخول إلى موقعنا",
+      startTag: "استوديو بحث البكالوريا: اكتب عنوان البحث وبيانات فريقك، ونولّد لك مشروع كامل جاهز للتحميل PDF و Word.",
       startBtn: "ستارت",
       welcome: "مرحباً بك في موقعنا",
       cont: "متابعة",
@@ -484,6 +493,7 @@
     en: {
       lang: "عربي",
       startLine: "Tap “Start” to enter our site",
+      startTag: "Baccalaureate research studio: enter your topic and team, and get a full project ready to download as PDF and Word.",
       startBtn: "Start",
       welcome: "Welcome to our site",
       cont: "Continue",

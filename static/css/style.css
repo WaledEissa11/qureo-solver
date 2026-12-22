@@ -97,3 +97,24 @@ a:focus-visible,
   font: inherit;
 }
 .mrwl-so:focus-visible { outline: 2px solid #7dd3fc; outline-offset: -2px; }
+
+
+/* ===== MARWAL UI FIXES v1 - 7 ملاحظات واجهة ===== */
+/* 1) زر المكتبة العائم: فوق الشريط السفلي بمسافة كافية، والمحتوى بيحجز مساحته */
+@media (max-width: 767px) {
+  body { padding-bottom: calc(136px + env(safe-area-inset-bottom)); }
+  #btnLibrary { left: 10px !important; bottom: calc(78px + env(safe-area-inset-bottom)) !important; }
+}
+/* 4) قائمة الموضوعات: على الموبايل تتمدد طبيعي بدل سكرول داخلي */
+#bhTopicsFinalList { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
+@media (max-width: 767px) { #bhTopicsFinalList { max-height: none; overflow-y: visible; } }
+/* 6) الحالة الفاضية في غرفة العمليات */
+.bh-idle { display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; gap: 5px; padding: 16px 10px; min-height: 118px; height: 100%; }
+.bh-idle-ico { font-size: 22px; line-height: 1; opacity: .9; }
+.bh-idle-t { font-size: 12.5px; font-weight: 800; color: #d9d2ea; }
+.bh-idle-s { font-size: 11px; line-height: 1.75; color: #8f89a3; max-width: 300px; }
+@media (max-width: 767px) {
+  #opsTerm { min-height: 150px !important; }
+  .bh-idle { min-height: 96px; padding: 12px 8px; }
+}

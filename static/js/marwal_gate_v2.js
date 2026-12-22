@@ -21,6 +21,7 @@
     '@keyframes mgShine{0%{background-position:200% 0}100%{background-position:-200% 0}}',
     '#marwal-gate h2{margin:8px 0 12px;font-size:21px;text-align:center;line-height:1.5}',
     '#marwal-gate .mg-line{margin:0 0 20px;text-align:center;font-size:16px;color:#efe6ff;line-height:1.6}',
+    '#marwal-gate .mg-tag{margin:0 0 14px;text-align:center;font-size:13.5px;line-height:1.75;color:#c9b8f5}',
     '#marwal-gate .mg-note{margin:0 0 20px;text-align:center;font-size:14px;color:#c9b8f5}',
     '#marwal-gate .mg-field{margin-bottom:14px}',
     '#marwal-gate label{display:block;margin-bottom:7px;font-size:13px;color:#c9b8f5;font-weight:600}',
@@ -78,7 +79,7 @@
   function showGate() {
     var gate = document.createElement('div');
     gate.id = 'marwal-gate';
-    gate.innerHTML = '<div class="mg-card"><div class="mg-brand">MARWAL</div><section id="mg-s1"><p class="mg-line">اضغط ستارت للدخول إلى موقعنا</p><button class="mg-btn" id="mg-start" type="button">ستارت</button></section><section id="mg-s2" hidden><h2>ادخل اسمك و كلمة مرور خاصة بك أنت</h2><p class="mg-note">هيظهروا في كل الأبحاث بتاعتك</p><div class="mg-field"><label for="mg-name">الاسم</label><input id="mg-name" type="text" autocomplete="off" /></div><div class="mg-field"><label for="mg-pass">كلمة المرور</label><input id="mg-pass" type="password" autocomplete="off" /></div><p class="mg-err" id="mg-err" hidden></p><button class="mg-btn" id="mg-save" type="button">متابعة</button></section></div>';
+    gate.innerHTML = '<div class="mg-card"><div class="mg-brand">MARWAL</div><section id="mg-s1"><p class="mg-tag">استوديو بحث البكالوريا: اكتب عنوان البحث وبيانات فريقك، ونولّد لك مشروع كامل جاهز للتحميل PDF و Word.</p><p class="mg-line">اضغط ستارت للدخول إلى موقعنا</p><button class="mg-btn" id="mg-start" type="button">ستارت</button></section><section id="mg-s2" hidden><h2>ادخل اسمك و كلمة مرور خاصة بك أنت</h2><p class="mg-note">هيظهروا في كل الأبحاث بتاعتك</p><div class="mg-field"><label for="mg-name">الاسم</label><input id="mg-name" type="text" autocomplete="off" /></div><div class="mg-field"><label for="mg-pass">كلمة المرور</label><input id="mg-pass" type="password" autocomplete="off" /></div><p class="mg-err" id="mg-err" hidden></p><button class="mg-btn" id="mg-save" type="button">متابعة</button></section></div>';
     document.body.appendChild(gate);
 
     document.getElementById('mg-start').addEventListener('click', function () {
