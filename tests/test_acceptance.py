@@ -10,6 +10,7 @@
 """
 import io
 import json
+import os
 import re
 import socket
 import subprocess
@@ -465,16 +466,41 @@ class TestReferenceStatusClasses(TempDB):
 
     @classmethod
     def setUpClass(cls):
+        cls._old_test_flag = os.environ.get("BAHTHLAB_TEST_ALLOW_LOCAL")
+        os.environ["BAHTHLAB_TEST_ALLOW_LOCAL"] = "1"
         cls.other = start_ref_server()
         cls.server = start_ref_server()
         _RefHandler.other_port = cls.other.server_address[1]
         cls.port = cls.server.server_address[1]
 
+        # Test-only exception: allow only the two ephemeral loopback ports
+        # owned by these acceptance servers. Production source_check is untouched.
+        cls._production_url_guard = source_check._is_public_http_url
+        allowed_ports = {cls.port, cls.other.server_address[1]}
+
+        def test_url_guard(url):
+            parsed = source_check.urlsplit(str(url))
+            if (os.environ.get("BAHTHLAB_TEST_ALLOW_LOCAL") == "1"
+                    and parsed.hostname == "127.0.0.1"
+                    and parsed.port in allowed_ports):
+                return True
+            return cls._production_url_guard(url)
+
+        cls._guard_patch = mock.patch.object(
+            source_check, "_is_public_http_url", side_effect=test_url_guard
+        )
+        cls._guard_patch.start()
+
     @classmethod
     def tearDownClass(cls):
+        cls._guard_patch.stop()
         for srv in (cls.server, cls.other):
             srv.shutdown()
             srv.server_close()
+        if cls._old_test_flag is None:
+            os.environ.pop("BAHTHLAB_TEST_ALLOW_LOCAL", None)
+        else:
+            os.environ["BAHTHLAB_TEST_ALLOW_LOCAL"] = cls._old_test_flag
 
     def setUp(self):
         super().setUp()
@@ -531,12 +557,40 @@ class TestReferenceStatusClasses(TempDB):
         self.assertIn("reason", res)
         self.note(status=res["status"], timeout="0.4s", reason=res["reason"][:50])
 
-    def test_redirect_final_destination_is_recorded(self):
+    def test_redirect_to_localhost_is_blocked_before_second_request(self):
+        before = _RefHandler.served
         res = self.check("/redirect")
-        self.assertEqual(res["status"], "verified")
-        self.assertIn(f":{self.other.server_address[1]}/ok", res["final_url"])
-        self.assertNotIn(f"127.0.0.1:{self.port}", res["final_url"])
-        self.note(status=res["status"], final_url=res["final_url"])
+        self.assertEqual(res["status"], "blocked")
+        self.assertEqual(_RefHandler.served - before, 1,
+                         "التحويل المحلي اترفض قبل أي طلب للوجهة")
+        self.assertIn("محلي", res["reason"])
+        self.note(status=res["status"], destination="localhost", second_request_sent=False)
+
+    def test_private_ip_redirects_are_blocked_before_second_request(self):
+        for destination in ("http://192.168.1.10/private",
+                            "http://10.0.0.7/private",
+                            "http://127.0.0.1:1/private"):
+            with self.subTest(destination=destination):
+                response = mock.Mock(status_code=302, url=self.url("/start"),
+                                     headers={"Location": destination})
+                with mock.patch.object(source_check.requests, "get", return_value=response) as get:
+                    result = source_check.check_one(
+                        f"مرجع (2020). {self.url('/start')}", timeout=0.2
+                    )
+                self.assertEqual(result["status"], "blocked")
+                self.assertEqual(get.call_count, 1,
+                                 "لازم نرفض الوجهة قبل إرسال الطلب الثاني")
+                self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        self.note(destinations=3, blocked=3, follow_up_requests=0)
+
+    def test_local_and_private_targets_are_rejected_by_production_guard(self):
+        guard = self._production_url_guard
+        for url in ("http://localhost/", "http://localhost.local/", 
+                    "http://192.168.1.10/", "http://10.0.0.7/",
+                    "http://127.0.0.1:1/"):
+            with self.subTest(url=url):
+                self.assertFalse(guard(url), url)
+        self.note(targets=5, rejected=5)
 
     def test_cross_host_redirect_is_not_flagged(self):
         self.skipTest("مش منفّذ: الوجهة النهائية بتتسجل في final_url بس، ومفيش علامة "
