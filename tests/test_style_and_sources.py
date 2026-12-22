@@ -135,13 +135,12 @@ class TestSourceCheck(unittest.TestCase):
 
 
 class TestGenerationGates(unittest.TestCase):
+    """The gate that stops AI-shaped text and unverifiable sources."""
+
     def setUp(self):
         safe_patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
         safe_patcher.start()
         self.addCleanup(safe_patcher.stop)
-    """The gate that stops AI-shaped text and unverifiable sources."""
-
-    def setUp(self):
         import research_engine
         self.re = research_engine
         self.chain = mock.Mock()
