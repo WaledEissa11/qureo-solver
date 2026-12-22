@@ -478,6 +478,10 @@ class TestReferenceStatusClasses(TempDB):
 
     def setUp(self):
         super().setUp()
+        # This class intentionally exercises a loopback-only HTTP test server.
+        safe_patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
+        safe_patcher.start()
+        self.addCleanup(safe_patcher.stop)
         database.set_setting("check_sources", "1")
 
     def url(self, path):
@@ -571,6 +575,13 @@ class TestReferenceStatusClasses(TempDB):
 
 class TestCheckSourcesNetworkCost(TempDB):
     """عداد طلبات شبكة حقيقي: الإعداد ON بيعمل طلبات، وOFF مبيعملش ولا طلب."""
+
+    def setUp(self):
+        super().setUp()
+        # The local HTTP server is part of this isolated acceptance test only.
+        safe_patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
+        safe_patcher.start()
+        self.addCleanup(safe_patcher.stop)
 
     @classmethod
     def setUpClass(cls):
