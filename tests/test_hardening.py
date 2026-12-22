@@ -54,6 +54,17 @@ class TestResearchPayloadHardening(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertFalse(response.get_json()["success"])
 
+class TestBrowserSecurityHeaders(unittest.TestCase):
+    def test_security_headers_are_present(self):
+        client = app.app.test_client()
+        with patch.object(app, "BASIC_AUTH", ""):
+            response = client.get("/health", headers={"Host": f"localhost:{PORT}"})
+        self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(response.headers.get("X-Frame-Options"), "SAMEORIGIN")
+        self.assertEqual(response.headers.get("Referrer-Policy"), "strict-origin-when-cross-origin")
+        self.assertEqual(response.headers.get("Permissions-Policy"), "camera=(), microphone=(), geolocation=()")
+
+
 class TestSecretRedaction(unittest.TestCase):
     def test_redacts_telegram_bot_token(self):
         token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
