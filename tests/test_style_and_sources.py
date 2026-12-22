@@ -1,4 +1,5 @@
 """tests/test_style_and_sources.py — الأسلوب البشري والمصادر الحقيقية."""
+import socket
 import unittest
 from unittest import mock
 
@@ -56,6 +57,17 @@ class FakeResponse:
 
 
 class TestSourceCheck(unittest.TestCase):
+    def setUp(self):
+        # example.org is reserved for documentation; give test fixtures a
+        # deterministic public DNS answer without changing production checks.
+        self.dns = mock.patch(
+            "source_check.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                          ("93.184.216.34", 443))],
+        )
+        self.dns.start()
+        self.addCleanup(self.dns.stop)
+
     def test_extracts_doi_and_url(self):
         self.assertEqual(source_check.extract_locator("x doi:10.1038/nature12373 y"), ("doi", "10.1038/nature12373"))
         self.assertEqual(source_check.extract_locator("see https://example.org/a."), ("url", "https://example.org/a"))
