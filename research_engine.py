@@ -8,7 +8,23 @@ from ai_providers import QuotaExhausted
 from source_check import check_references, apa_shape_issues, dedupe
 import research_spec
 from config import BASE_DIR
+import subject_guidance
 from database import get_all_settings
+
+
+_LANG_DIRECTIVE = (
+    "⚠️ اللغة المطلوبة للنص كله: {lang}. "
+    "اكتب كل المحتوى باللغة {lang} فقط — العنوان والمقدمة والفقرات والنقاط والخلاصة والتطبيق العملي. "
+    "لو كانت {lang} هي English فاكتب بالإنجليزية بالكامل، وممنوع أي جملة عربية غير أسماء الطلاب. "
+    "ولو كانت العربية فاكتب بالعربية."
+)
+
+
+def _lang_prefix(lang):
+    lang = (lang or "").strip()
+    if not lang:
+        return ""
+    return _LANG_DIRECTIVE.format(lang=lang) + "\n\n"
 
 
 def _setting_on(value, default=True):
@@ -59,7 +75,10 @@ load_dotenv()
 
 MIN_STUDENT_WORDS = 580
 MIN_PRACTICAL_WORDS = 180
-TARGET_TOTAL_MIN = 3600
+# مواصفات الوزارة: التقرير كله من 3000 لـ 5000 كلمة، ونصيب الطالب
+# 600-1000 كلمة. كان 3600، فكان بيوسّع بحث 3400 كلمة سليم ويعلّق
+# المهمة عند 66% عشان يوصل لرقم مش مطلوب أصلاً.
+TARGET_TOTAL_MIN = 3000
 MAX_EXPAND_ROUNDS = 3
 PER_STUDENT_TARGET_MAX = 1300
 SHARED_WORDS_ESTIMATE = 1200
@@ -71,6 +90,69 @@ _SCIENCE_KEYS = ("فيزياء", "كيمياء", "أحياء", "جيولوجيا
 def _is_science_subject(subject):
     s = str(subject or "").strip().lower()
     return any(k in s for k in _SCIENCE_KEYS)
+
+
+
+# ── زوايا توزيع الأبحاث الفردية حسب نوع المادة ──────────────────────
+_ANGLES = {
+    "science": [
+        "الأساس النظري والقوانين الحاكمة للظاهرة",
+        "تصميم التجربة أو القياس والأدوات المستخدمة",
+        "تحليل البيانات ومصادر الخطأ ودقة النتائج",
+        "التطبيقات العملية في الصناعة أو الصحة أو البيئة",
+        "المقارنة بين حلول بديلة وتكلفتها",
+        "الآفاق المستقبلية والحدود العلمية الحالية",
+    ],
+    "business": [
+        "البُعد المالي والتكاليف والأرقام",
+        "الإطار القانوني والتنظيمي والحوكمة",
+        "السوق والمنافسة وسلوك المستهلك",
+        "العمليات والإدارة الداخلية والكفاءة",
+        "المخاطر والتحديات وكيفية التعامل معها",
+        "السيناريوهات المستقبلية والفرص",
+    ],
+    "humanities": [
+        "البُعد التاريخي والجذور",
+        "البُعد الاجتماعي وأثره على الناس",
+        "البُعد الثقافي والفكري",
+        "البُعد المؤسسي والقانوني",
+        "مقارنة بين اتجاهين أو تجربتين",
+        "البُعد المستقبلي والسيناريوهات",
+    ],
+    "languages": [
+        "البُعد اللغوي والتحليل النصي",
+        "الترجمة والفروق بين اللغتين",
+        "البُعد الثقافي والهوية",
+        "التعليم وتعلم اللغة",
+        "الإعلام واللغة الرقمية",
+        "مقارنة بين مستويين لغويين أو جيلين",
+    ],
+    "computing": [
+        "الآلية التقنية وكيف يعمل النظام",
+        "الأمان والخصوصية",
+        "سهولة الاستخدام وتجربة المستخدم",
+        "البيانات وجودتها",
+        "الأخلاقيات والمسؤولية",
+        "الآفاق والتطوير المستقبلي",
+    ],
+}
+
+
+def _angles_for_subject(subject):
+    s = str(subject or "")
+    low = s.lower()
+    if any(k in s for k in ("اقتصاد", "محاسبة", "إدارة", "أعمال", "مالية")):
+        return _ANGLES["business"]
+    if any(k in s for k in ("برمجة", "علوم الحاسب", "حاسوب", "كمبيوتر")) or "computer" in low:
+        return _ANGLES["computing"]
+    if any(k in s for k in ("فيزياء", "كيمياء", "أحياء", "علوم", "رياضيات", "جيولوجيا")) or any(
+            k in low for k in ("physics", "chem", "bio", "math", "science")):
+        return _ANGLES["science"]
+    if any(k in s for k in ("اقتصاد", "محاسبة", "إدارة", "أعمال", "مالية")):
+        return _ANGLES["business"]
+    if any(k in s for k in ("لغة", "أدب", "لغات")) or "english" in low or "language" in low:
+        return _ANGLES["languages"]
+    return _ANGLES["humanities"]
 
 
 class ResearchEngine:
@@ -99,6 +181,7 @@ class ResearchEngine:
         استثناء مش معالَج، والتوليدة كلها تفشل. إعادة المحاولة بتطلب الصيغة
         تاني بدل ما نرمي الشغل كله.
         """
+        prompt = _lang_prefix(getattr(self, "_lang", "")) + prompt
         try:
             return self.chain.call_json(prompt, max_tokens, required_keys)
         except Exception as e:
@@ -206,6 +289,8 @@ class ResearchEngine:
             title = state["title"]
             subject = state.get("subject", "اللغة العربية")
             lang = state.get("language", "العربية")
+            self._subject = subject
+            self._lang = lang
             mode = state.get("mode", "express")
             color = state.get("theme_color", "أخضر زيتي / ذهبي")
             grade = state.get("grade") or DEFAULT_GRADE
@@ -218,6 +303,8 @@ class ResearchEngine:
                 return {"error": "عنوان البحث مطلوب", "status": "failed"}
             subject = data.get("subject", "اللغة العربية")
             lang = data.get("output_language", "العربية")
+            self._subject = subject
+            self._lang = lang
             mode = data.get("mode", "express")
             color = data.get("theme_color", "أخضر زيتي / ذهبي")
             # الصف بييجي من الطلب؛ الغلاف كان بيطبع «الثاني الثانوي» دايمًا
@@ -343,8 +430,26 @@ class ResearchEngine:
                 + _practical_data
             )
 
+        _is_en = str(lang or "").strip().lower().startswith("en")
+        _ministry_line = ("Ministry of Education and Technical Education" if _is_en
+                          else "وزارة التربية والتعليم والتعليم الفني")
+        _grade_line = ("Grade 11 - Baccalaureate System" if _is_en else grade)
+        _ai_line = ("AI tools were used as an assistant for research, organisation and drafting, "
+                    "in line with Ministry of Education guidelines. The student is responsible "
+                    "for reviewing all content, data and references before submission."
+                    if _is_en else
+                    "تم استخدام أدوات الذكاء الاصطناعي كمساعد في البحث والتنظيم والصياغة وفق ضوابط "
+                    "وزارة التربية والتعليم. الطالب مسؤول عن مراجعة كل المحتوى والبيانات والمراجع "
+                    "والتأكد من صحتها قبل التسليم.")
+        _index_json = json.dumps(
+            ["Cover", "Table of Contents", "Introduction", "Individual Research",
+             "Practical Application", "Conclusion and Recommendations",
+             "References and AI Disclosure"] if _is_en else
+            ["الغلاف", "الفهرس", "المقدمة المشتركة", "الأبحاث الفردية للطلاب",
+             "التطبيق العملي", "الخلاصة والنتائج والتوصيات",
+             "المراجع وإقرار الذكاء الاصطناعي"], ensure_ascii=False)
         master_prompt = f"""أنت مصمم مشروعات بحثية معتمد لنظام البكالوريا المصرية (الصف الثاني الثانوي 2026/2027).
-المعطيات: العنوان: {title} | المادة: {subject} | اللغة: {lang} | النمط: {mode} | الصف: {grade}{_vhint}
+المعطيات: العنوان: {title} | المادة: {subject} | اللغة: {lang} | النمط: {mode} | الصف: {grade}{_vhint}{subject_guidance.guidance_for(subject, lang)}
 
 قاعدة العنوان: عنوان البحث لازم يكون عن الموضوع بس. ممنوع تذكر الصف الدراسي أو العام الدراسي
 داخل العنوان — الصف مكتوب في الغلاف في خانته، وتكراره في العنوان بيخلق تناقض لو اختلف.
@@ -408,9 +513,9 @@ class ResearchEngine:
 
 أرجع JSON صالح فقط:
 {{"title":"{title}","subject":"{subject}","language":"{lang}","theme_color":"{color}","main_question":"سؤال البحث الرئيسي للفريق كله (سؤال واحد يجمع كل الأسئلة الفرعية)",
-"ai_disclosure":"تم استخدام أدوات الذكاء الاصطناعي كمساعد في البحث والتنظيم والصياغة وفق ضوابط وزارة التربية والتعليم. الطالب مسؤول عن مراجعة كل المحتوى والبيانات والمراجع والتأكد من صحتها قبل التسليم.",
-"cover":{{"ministry":"وزارة التربية والتعليم والتعليم الفني","directorate":"","grade":"{grade}","academic_year":"2026 / 2027","subject":"{subject}","title":"{title}","team":{json.dumps(team, ensure_ascii=False)},"supervisor":""}},
-"index":["الغلاف","الفهرس","المقدمة المشتركة","الأبحاث الفردية للطلاب","التطبيق العملي","الخلاصة والنتائج والتوصيات","المراجع وإقرار الذكاء الاصطناعي"],
+"ai_disclosure":"{_ai_line}",
+"cover":{{"ministry":"{_ministry_line}","directorate":"","grade":"{_grade_line}","academic_year":"2026 / 2027","subject":"{subject}","title":"{title}","team":{json.dumps(team, ensure_ascii=False)},"supervisor":""}},
+"index":{_index_json},
 "introduction":"مقدمة فعلية عن موضوع البحث (380-450 كلمة): أهمية الموضوع بأرقام وأمثلة، سؤال البحث الرئيسي، الإشكالية، خطة موجزة — ممنوع وصف لما ستحتويه المقدمة.",
 "conclusion":"خلاصة فعلية بالنتائج والتوصيات (380-450 كلمة): إجابات محددة على سؤال البحث بالأرقام، توصيات قابلة للتنفيذ — ممنوع وصف لما ستكون عليه الخلاصة.",
 "practical_application":"قسم التطبيق العملي (220-300 كلمة): المنهج والأداة وخطوات التنفيذ المرقمة، ثم جداول نتائج فارغة يملأها الطالب بعد ما ينفّذ بنفسه. ممنوع تماماً أي رقم أو نسبة أو نتيجة أو ادعاء بأن بيانات جُمعت، وممنوع ذكر استبيان أو عينة أو مقابلة.",
@@ -524,7 +629,7 @@ class ResearchEngine:
             if intro_short:
                 emit(cur, total_steps, "توسيع المقدمة...")
                 try:
-                    txt = self._expand_text("المقدمة المشتركة", master.get("introduction", ""), 400)
+                    txt = self._expand_text("المقدمة المشتركة", master.get("introduction", ""), 400, subject)
                     if txt: master["introduction"] = txt
                 except QuotaExhausted:
                     warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
@@ -534,7 +639,7 @@ class ResearchEngine:
             if concl_short:
                 emit(cur, total_steps, "توسيع الخلاصة...")
                 try:
-                    txt = self._expand_text("الخلاصة والنتائج والتوصيات", master.get("conclusion", ""), 400)
+                    txt = self._expand_text("الخلاصة والنتائج والتوصيات", master.get("conclusion", ""), 400, subject)
                     if txt: master["conclusion"] = txt
                 except QuotaExhausted:
                     warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
@@ -557,6 +662,25 @@ class ResearchEngine:
             if count_total_words(master) <= before_total:
                 emit(cur, total_steps, "التوسيع ماضافش كلمات جديدة — وقفت محاولات التوسيع.")
                 break
+
+        # التطبيق مش بيعمل تجربة حقيقية، فأي رقم أو نسبة في «التطبيق العملي»
+        # بتطلع مُختلقة. بنشيل الجمل دي بدل ما تتسلم للطالب كأنها نتائج.
+        try:
+            from content_guard import (find_fabricated_claims as _fab,
+                                       strip_fabricated_sentences as _strip)
+            _prac = str(master.get("practical_application") or "")
+            if _fab(_prac):
+                _clean, _removed = _strip(_prac)
+                if _clean:
+                    master["practical_application"] = _clean
+                    warnings.append(
+                        f"اتشالت {_removed} جملة من «التطبيق العملي» لأنها كانت "
+                        "بتدّعي نتائج وأرقام مش من تجربة حقيقية.")
+                else:
+                    warnings.append(
+                        "«التطبيق العملي» كان كله أرقام ونسب مش حقيقية — راجعه قبل التسليم.")
+        except Exception:
+            pass
 
         _shared_now = (self._words(master.get("introduction"))
                        + self._words(master.get("conclusion"))
@@ -686,8 +810,11 @@ class ResearchEngine:
             _sec["heading"] = title
         master["text_fix_changes"] = fix_paper_lists(master)
         try:
-            from text_fix import fix_stray_english as _fix_eng
-            master["text_fix_changes"] += _fix_eng(master)
+            # بيمسح كل كلمة لاتينية مش في القايمة المسموحة، وده في بحث إنجليزي
+            # معناه مسح البحث نفسه. فبيتخطى الإنجليزي.
+            if not str(lang or "").strip().lower().startswith("en"):
+                from text_fix import fix_stray_english as _fix_eng
+                master["text_fix_changes"] += _fix_eng(master)
         except Exception:
             pass
 
@@ -730,6 +857,40 @@ class ResearchEngine:
         except Exception as _e:
             master["final_review"] = {"ok": False, "summary": f"المراجعة النهائية اتعطّلت ({_e})"}
             warnings.append(f"المراجعة النهائية اتعطّلت ({_e}) — راجع البحث بنفسك قبل التسليم.")
+
+        # ---- بوابة الكلمات النهائية ----
+        # المراجعة النهائية بتقصّر النص بعد ما التوسيع يخلص، فالمجموع كان
+        # بينزل تحت الحد الأدنى والتطبيق يسلم بحث أقل من 3000 كلمة.
+        try:
+            _min_total = int(_spec_context().get("spec_words_min") or TARGET_TOTAL_MIN)
+        except Exception:
+            _min_total = TARGET_TOTAL_MIN
+        for _round in range(2):
+            _tot = count_total_words(master)
+            if _tot >= _min_total:
+                break
+            _idx = list(range(len(master.get("individual_research") or [])))
+            if not _idx:
+                break
+            _idx.sort(key=lambda i: self._count_sec_words(master["individual_research"][i]))
+            _i = _idx[0]
+            _sec = master["individual_research"][_i]
+            _cw = self._count_sec_words(_sec)
+            emit(cur, total_steps, f"المجموع بعد المراجعة {_tot} < {_min_total} — توسيع إضافي.")
+            try:
+                _new = self._expand_individual(title, subject, lang, _sec,
+                                               target_words=_cw + (_min_total - _tot) + 80)
+            except QuotaExhausted:
+                raise
+            except Exception as _e2:
+                warnings.append(f"تعذر التوسيع النهائي: {str(_e2)[:80]}")
+                break
+            if not _new or self._count_sec_words(_new) <= _cw:
+                break
+            master["individual_research"][_i] = _new
+        master["word_count_estimate"] = count_total_words(master)
+        master["per_student_word_counts"] = [self._count_sec_words(s)
+                                             for s in master.get("individual_research") or []]
 
         spec_result = research_spec.check(master, ctx=_spec_context())
         master["spec_check"] = spec_result
@@ -806,7 +967,11 @@ class ResearchEngine:
         return master
 
     def _rewrite_ai_sentences(self, sentences):
-        prompt = f"""أنت محرر لغوي عربي. الجمل دي من بحث طلابي وباين عليها إنها مكتوبة بآلية.
+        _ed_en = str(getattr(self, "_lang", "") or "").strip().lower().startswith("en")
+        _ed_role = ("You are an English copy editor. Rewrite each sentence in natural academic English, "
+                    "keeping every fact and the meaning exactly the same. Answer in English only."
+                    if _ed_en else "أنت محرر لغوي عربي.")
+        prompt = f"""{_ed_role} الجمل دي من بحث طلابي وباين عليها إنها مكتوبة بآلية.
 أعد صياغتها بأسلوب بشري طبيعي: جمل متفاوتة الطول، ربط حقيقي بالمعنى، بدون عبارات جاهزة.
 ممنوع: «في ختام هذا البحث»، «من الجدير بالذكر»، «لا يخفى على أحد»، «لا شك أن»، «تجدر الإشارة إلى أن».
 ممنوع تكرار الفكرة بصياغتين. حافظ على المعنى والمعلومات كما هي.
@@ -861,7 +1026,7 @@ class ResearchEngine:
         return w
 
     def _per_student_target(self, n_team):
-        """هدف كلمات لكل طالب يضمن إن الإجمالي يعدّي 3600 من أول مرة."""
+        """هدف كلمات لكل طالب يضمن إن الإجمالي يعدّي 3000 من أول مرة."""
         n = max(1, int(n_team))
         need = TARGET_TOTAL_MIN + 200 - SHARED_WORDS_ESTIMATE
         return min(PER_STUDENT_TARGET_MAX, max(MIN_STUDENT_WORDS, -(-need // n)))
@@ -885,14 +1050,7 @@ class ResearchEngine:
     def _student_angle_hint(self, idx, total):
         if not total or total < 2:
             return ""
-        angles = [
-            "البُعد التاريخي والجذور",
-            "البُعد السياسي والدبلوماسي",
-            "البُعد الاقتصادي والموارد",
-            "البُعد الاجتماعي والإعلامي",
-            "البُعد القانوني والمؤسسي",
-            "البُعد المستقبلي والسيناريوهات",
-        ]
+        angles = _angles_for_subject(getattr(self, "_subject", ""))
         my_angle = angles[(idx - 1) % len(angles)]
         others = [angles[j % len(angles)] for j in range(total) if j != (idx - 1)]
         return (
@@ -900,7 +1058,7 @@ class ResearchEngine:
             f"- زاوية هذا البحث: {my_angle}\n"
             f"- زوايا زملائك (تجنبها تمامًا): {', '.join(others[:4])}\n"
             f"- ابدأ من زاويتك ({my_angle}) واستخدم أمثلة وأرقامًا ومصادر مختلفة عنهم.\n"
-            f"- ممنوع تكرار نفس المحطات التاريخية أو نفس الأحداث الرئيسية."
+            f"- ممنوع تكرار نفس الأمثلة أو الأحداث أو الأرقام التي يستخدمها زملاؤك."
         )
 
     def _generate_individual(self, title, subject, lang, student, question, idx, target_words=None, variation=0, total_students=None):
@@ -921,7 +1079,7 @@ class ResearchEngine:
             _science_angle = "⚠️ زاوية علمية إلزامية: " + _sci_angles[(idx - 1) % 4]
         prompt = f"""اكتب البحث الفردي للطالب رقم {idx} في مشروع البكالوريا المصرية.
 المشروع: {title} | المادة: {subject} | اللغة: {lang}
-الطالب: {student} | سؤاله الفرعي: {question}{getattr(self, "_refs_block", "")}{_iv}{_angle_hint}
+الطالب: {student} | سؤاله الفرعي: {question}{getattr(self, "_refs_block", "")}{_iv}{_angle_hint}{subject_guidance.guidance_for(subject, lang)}
 
 {_science_angle}
 المطلوب: بحث فردي لا يقل عن {_t} كلمة فعلياً (يفضل {_t + 50}-{_t + 150} كلمة) — {_paras} فقرات، كل فقرة {_per}-{_per + 30} كلمة + 4-5 نقاط أساسية.
@@ -968,7 +1126,7 @@ class ResearchEngine:
         existing = " ".join(sec.get("paragraphs") or []) + " " + " ".join(sec.get("key_points") or [])
         _t = int(target_words or 650)
         _t2 = _t + 150
-        prompt = f"""لدينا بحث فردي للطالب {student} في مشروع البكالوريا ({title}) لمادة {subject} باللغة {lang}.
+        prompt = f"""لدينا بحث فردي للطالب {student} في مشروع البكالوريا ({title}) لمادة {subject} باللغة {lang}.{subject_guidance.guidance_for(subject, lang)}
 السؤال الفرعي: {question}
 النص الحالي ({self._words(existing)} كلمة):
 {existing}
@@ -983,8 +1141,8 @@ class ResearchEngine:
         new_sec["word_count"] = self._count_sec_words(new_sec)
         return new_sec
 
-    def _expand_text(self, kind, current_text, target_words=400):
-        prompt = f"""لدينا نص بعنوان ({kind}) في مشروع بحثي، وعدد كلماته الحالي {self._words(current_text)} كلمة.
+    def _expand_text(self, kind, current_text, target_words=400, subject=""):
+        prompt = f"""لدينا نص بعنوان ({kind}) في مشروع بحثي، وعدد كلماته الحالي {self._words(current_text)} كلمة.{subject_guidance.guidance_for(subject, lang)}
 النص الحالي:
 {current_text}
 
@@ -995,7 +1153,7 @@ class ResearchEngine:
         return (res.get("text") or "").strip()
 
     def _expand_practical(self, title, subject, current_practical):
-        prompt = f"""لدينا قسم "التطبيق العملي" في مشروع بحثي بعنوان ({title}) لمادة {subject}.
+        prompt = f"""لدينا قسم "التطبيق العملي" في مشروع بحثي بعنوان ({title}) لمادة {subject}.{subject_guidance.guidance_for(subject, lang)}
 النص الحالي ({self._words(current_practical)} كلمة):
 {current_practical}
 

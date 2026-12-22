@@ -19,6 +19,15 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 ALLOW_LAN = os.getenv("QUREO_ALLOW_LAN", "0") == "1"
 EXTRA_HOSTS = {h.strip().lower() for h in os.getenv("QUREO_EXTRA_HOSTS", "").split(",") if h.strip()}
 BASIC_AUTH = os.getenv("QUREO_BASIC_AUTH", "").strip()
+
+
+def _current_user():
+    """يوزر الدخول الحالي — بيتمسك مع كل بحث عشان الإحصاء يفرّق مين عمل إيه."""
+    try:
+        a = request.authorization
+        return ((getattr(a, "username", "") or "") if a else "").strip()[:80]
+    except Exception:
+        return ""
 # fail closed: a tunnelled host must have auth unless explicitly waived
 ALLOW_TUNNEL_NO_AUTH = os.getenv("QUREO_ALLOW_TUNNEL_NO_AUTH", "0") == "1"
 
@@ -244,6 +253,7 @@ def create_code_task():
             "instructions": instructions,
             "current_code": current_code,
             "language_hint": str(data.get("language_hint", "auto"))[:20],
+            "created_by": str(data.get("by") or "").strip()[:40],
         })
         return jsonify({"success": True, "task_id": task_id, "message": "AI task started"}), 201
     except Exception:
@@ -274,6 +284,9 @@ def create_research_task():
         "theme_color": data.get("theme_color", "أخضر زيتي / ذهبي"),
         # أرقام الطالب الحقيقية للتطبيق العملي — لو موجودة، التحليل بيتكتب حوالينها
         "practical_data": str(data.get("practical_data") or "").strip()[:2000],
+        "owner": _current_user(),
+        # اسم اللي بيعمل البحث — بيتعرض في السجل بدل اسم اللي فاتح الصفحة
+        "created_by": str(data.get("by") or "").strip()[:40],
     }
     try:
         task_items = []
@@ -303,7 +316,7 @@ def list_tasks():
     # (ونص البحث كله جواه) لـ50 صف عشان يطلّع سطر عنوان واحد.
     with get_db() as db:
         rows = db.execute(
-            "SELECT id, status, progress, created_at, updated_at, finished_at, error, kind, title "
+            "SELECT id, status, progress, created_at, updated_at, finished_at, error, kind, title, created_by "
             "FROM tasks ORDER BY created_at DESC LIMIT 50"
         ).fetchall()
     tasks = []
@@ -311,12 +324,18 @@ def list_tasks():
         t = dict(r)
         t["kind"] = t.get("kind") or "unknown"
         t["title"] = t.get("title") or ""
+        # مهمة ميتة لسه متسجلة running بتاخد مكان من حد المهام المتزامنة،
+        # فبتمنع استئناف أي مهمة تانية. بننضّفها هنا ووقت فتح السجل.
+        if t.get("status") in ("running", "stopping"):
+            t = tm.reconcile_task(t) or t
         tasks.append(t)
     return jsonify({"tasks": tasks})
 
 @app.route("/api/tasks/<task_id>", methods=["GET"])
 def task_detail(task_id):
-    task = tm.get_task(task_id)
+    # لو المهمة ماتت مع إغلاق التطبيق، بنحوّلها interrupted هنا عشان
+    # الشاشة تعرض زرار الاستئناف بدل ما تفضل واقفة على نفس النسبة.
+    task = tm.reconcile_task(tm.get_task(task_id))
     if not task: return jsonify({"error": "Task not found"}), 404
     return jsonify({"task": task, "logs": tm.get_task_logs(task_id, limit=LOG_TAIL)})
 
@@ -427,6 +446,13 @@ def research_topics():
     return jsonify({"topics": load_topics().get(subject, [])})
 
 
+def _pdf_cache_file(task_id, template):
+    """مسار نسخة PDF محفوظة — التوليد بيبني المستند مرتين (مرة لأرقام
+    الصفحات ومرة للطباعة)، وده بياخد وقت على الموبايل. بنحفظ الناتج
+    أول مرة (وفي الخلفية أول ما البحث يخلص) ونقدّمه على طول بعدها."""
+    return tm.pdf_cache_path(task_id, template)
+
+
 @app.route("/api/tasks/<task_id>/pdf", methods=["GET"])
 def task_pdf(task_id):
     task = tm.get_task(task_id)
@@ -442,6 +468,19 @@ def task_pdf(task_id):
     except Exception:
         return jsonify({"error": "Invalid task data"}), 400
     template = (request.args.get("template") or "ministry").strip().lower()
+    cache = _pdf_cache_file(task_id, template)
+    if cache:
+        try:
+            if os.path.exists(cache) and os.path.getsize(cache) > 800:
+                with open(cache, "rb") as f:
+                    data = f.read()
+                from flask import Response
+                return Response(
+                    data, mimetype="application/pdf",
+                    headers={"Content-Disposition": 'attachment; filename="research_'
+                             + task_id + '.pdf"'})
+        except Exception:
+            pass
     try:
         if template == "ministry":
             try:
@@ -455,6 +494,12 @@ def task_pdf(task_id):
             data = build_pdf_bytes(result)
     except Exception as e:
         return server_error("PDF build failed")
+    if cache:
+        try:
+            with open(cache, "wb") as f:
+                f.write(data)
+        except Exception:
+            pass
     from flask import Response
     return Response(
         data,

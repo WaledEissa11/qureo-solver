@@ -12,6 +12,12 @@ from fpdf import FPDF
 
 from config import BASE_DIR
 
+# ── تناسق الخطوط ──────────────────────────────────────────────────
+# حجم واحد للنص في كل صفحات التقرير. قبل كده كان 12 في الأبحاث الفردية
+# و11 في المراجع، فالصفحات كانت بتطلع بأحجام مختلفة.
+BODY_SIZE = 13          # نص المتن (كان 12)
+LINE_H = 8.0            # ارتفاع السطر بالمليمتر — لازم يكبر مع الحجم
+
 
 # مرشحات خطوط عربية — أول ملف موجود يتستخدم
 _FONT_CANDIDATES = [
@@ -110,8 +116,50 @@ _LRM = "\u200e"
 _AR_RE = re.compile(r"[\u0600-\u06FF]")
 
 
+# ── اللغة ──────────────────────────────────────────────────────────
+# لما البحث يكون إنجليزي، القالب كله بيتقلب: عناوين إنجليزي ومحاذاة شمال
+# ومن غير تشكيل عربي (اللي كان بيلخبط علامات الترقيم في النص اللاتيني).
+_EN = False
+
+
+_SUBJ_EN = {
+    "اللغة العربية": "Arabic Language",
+    "اللغة الإنجليزية": "English Language",
+    "التاريخ": "History",
+    "البرمجة / علوم الحاسب": "Computer Science",
+    "الرياضيات": "Mathematics",
+    "الفيزياء": "Physics",
+    "الكيمياء": "Chemistry",
+    "الأحياء": "Biology",
+    "العلوم المتكاملة": "Integrated Science",
+    "الاقتصاد": "Economics",
+    "المحاسبة": "Accounting",
+    "إدارة الأعمال": "Business Administration",
+    "علم النفس": "Psychology",
+    "علم الاجتماع": "Sociology",
+    "الفلسفة": "Philosophy",
+}
+
+
+def _txt(ar, en):
+    """نص القالب حسب لغة البحث."""
+    return en if _EN else ar
+
+
+def _al():
+    """محاذاة الخلية حسب لغة البحث."""
+    return "L" if _EN else "R"
+
+
 def _ar(text):
     """شكل النص العربي للرندر في fpdf2."""
+    if _EN:
+        # في الوضع الإنجليزي: اللاتيني يخرج زي ما هو (bidi بيقلب ترقيمه)،
+        # لكن أي نص فيه عربي لازم يتشكل ويتقلب عشان ما يطلعش معكوس.
+        _raw = "" if text is None else str(text)
+        if not _AR_RE.search(_raw):
+            return _raw
+        return get_display(arabic_reshaper.reshape(_raw))
     if text is None:
         return ""
     raw = str(text)
@@ -161,7 +209,75 @@ def _wrap_lines_by_width(pdf, logical_text, max_w):
     return lines
 
 
-def _draw_para(pdf, text, line_h=7):
+def _para_lines(pdf, text, max_w):
+    """سطور فقرة واحدة بعد اللف (بتتجاهل السطور الفاضية)."""
+    out = []
+    for para in _normalize_text(str(text)).split("\n"):
+        para = para.strip()
+        if para:
+            out.extend(_wrap_lines_by_width(pdf, para, max_w))
+    return out
+
+
+def _draw_flow(pdf, items, line_h, gap=3.0):
+    """يكتب نص القسم موزّع بالتساوي على الصفحات.
+
+    المشكلة الأصلية: قسم طوله صفحة وربع كان بيطلع صفحة كاملة وسطرين بس في
+    اللي بعدها. هنا لو القسم محتاج أكتر من صفحة، بنقسمه بالتساوي على عدد
+    الصفحات، فالصفحة الأخيرة بتطلع نص مليانة مش سطرين.
+
+    items: [(نوع، نص)] والنوع واحد من p (فقرة) أو h (عنوان فرعي) أو b (نقطة).
+    """
+    fam, sty, sz = pdf.font_family, pdf.font_style, pdf.font_size_pt
+    max_w = pdf.w - pdf.l_margin - pdf.r_margin
+    bottom = pdf.h - pdf.b_margin
+    avail_first = bottom - pdf.get_y()
+
+    blocks = []
+    for n, (kind, text) in enumerate(items):
+        pdf.set_ar(sz, bold=(kind == "h"))
+        ls = _para_lines(pdf, text, max_w)
+        last = n == len(items) - 1
+        for j, ln in enumerate(ls):
+            after = 0.0
+            if j == len(ls) - 1 and not last:
+                after = 4.0 if kind == "h" else (1.0 if kind == "b" else gap)
+            blocks.append((ln, kind, after))
+    pdf.set_ar(sz)
+
+    total = sum(line_h + g for _, _, g in blocks)
+    if total <= avail_first or not blocks:
+        per = max(total, line_h)
+    else:
+        k = 1
+        per = total
+        while k < 40:
+            k += 1
+            per = total / k
+            if per <= avail_first - line_h:
+                break
+
+    used = 0.0
+    for text, kind, after in blocks:
+        step = line_h + after
+        if used > 0 and used + step > per + 0.01:
+            pdf.add_page()
+            pdf.set_font(fam, sty, sz)
+            used = 0.0
+        if kind == "h":
+            pdf.set_ar(sz, bold=True)
+            pdf.set_text_color(15, 82, 87)
+        else:
+            pdf.set_ar(sz)
+            pdf.set_text_color(0, 0, 0)
+        pdf.set_x(pdf.l_margin)
+        pdf.cell(max_w, line_h, _ar(text), align=_al())
+        pdf.ln(line_h + after)
+        used += step
+    pdf.set_text_color(0, 0, 0)
+
+
+def _draw_para(pdf, text, line_h=8):
     _fam, _sty, _sz = pdf.font_family, pdf.font_style, pdf.font_size_pt
     s = _normalize_text(text)
     max_w = pdf.w - pdf.l_margin - pdf.r_margin
@@ -171,12 +287,52 @@ def _draw_para(pdf, text, line_h=7):
             if pdf.get_y() + 4 > pdf.h - pdf.b_margin:
                 pdf.add_page(); pdf.set_font(_fam, _sty, _sz)
             pdf.ln(4); continue
-        for line in _wrap_lines_by_width(pdf, para, max_w):
-            if pdf.get_y() + line_h > pdf.h - pdf.b_margin:
+        lines = _wrap_lines_by_width(pdf, para, max_w)
+        for i, line in enumerate(lines):
+            # آخر سطرين بيمشوا مع بعض: لو فاضل مكان لسطر واحد بس، السطر
+            # الأخير بيتنقل هو واللي قبله لصفحة جديدة بدل ما يتقفل لوحده
+            # في صفحة كلها كلمتين.
+            need = line_h * 2 if len(lines) - i >= 2 else line_h
+            if pdf.get_y() + need > pdf.h - pdf.b_margin:
                 pdf.add_page(); pdf.set_font(_fam, _sty, _sz)
             pdf.set_x(pdf.l_margin)
-            pdf.cell(max_w, line_h, _ar(line), align="R")
+            pdf.cell(max_w, line_h, _ar(line), align=_al())
             pdf.ln(line_h)
+
+
+# خطوات التصغير: (حجم الخط، ارتفاع السطر). أول خطوة بتدخل في الصفحة هي اللي
+# بتتستخدم، فالقسم اللي زيادة سطرين بيتضغط شوية بدل ما يعمل صفحة فاضية.
+_FIT_STEPS = (
+    (BODY_SIZE, LINE_H),
+    (BODY_SIZE, round(LINE_H * 0.92, 2)),
+    (BODY_SIZE - 1, round(LINE_H * 0.92, 2)),
+    (BODY_SIZE - 1, round(LINE_H * 0.85, 2)),
+    (BODY_SIZE - 2, round(LINE_H * 0.85, 2)),
+    (BODY_SIZE - 2, round(LINE_H * 0.80, 2)),
+)
+
+
+def _measure_lines(pdf, text, max_w):
+    """عدد السطور اللي النص هياخدها بالخط الحالي."""
+    s = _normalize_text(text)
+    n = 0
+    for para in s.split("\n"):
+        para = para.strip()
+        if not para:
+            continue
+        n += len(_wrap_lines_by_width(pdf, para, max_w))
+    return n
+
+
+def _fit_body(pdf, paras, avail_h, max_w, extra=0.0):
+    """يختار (حجم، ارتفاع سطر) يخلي الفقرات تدخل في المساحة المتاحة."""
+    for size, lh in _FIT_STEPS:
+        pdf.set_ar(size)
+        lines = sum(_measure_lines(pdf, t, max_w) for t in paras)
+        need = lines * lh + extra
+        if need <= avail_h:
+            return size, lh
+    return _FIT_STEPS[-1]
 
 
 class _MinistryPDF(FPDF):
@@ -222,18 +378,19 @@ class _MinistryPDF(FPDF):
         if self.page_no() == 1:
             return  # بدون رقم صفحة على الغلاف
         self.set_y(-14)
-        self.set_font("Ar", size=9)
-        self.set_text_color(120, 120, 120)
-        self.cell(0, 6, _ar(f"صفحة {self.page_no()}"), align="C")
+        self.set_font("Ar", size=11)
+        self.set_text_color(45, 45, 45)
+        self.cell(0, 6, _ar(_txt(f"صفحة {self.page_no()}", f"Page {self.page_no()}")), align="C")
         self.set_text_color(0, 0, 0)
 
     def header(self):
         if self.page_no() == 1:
             return
         self.set_y(8)
-        self.set_font("Ar", size=9)
-        self.set_text_color(120, 120, 120)
-        self.cell(0, 6, _ar("مشروع بحثي — نظام البكالوريا المصرية 2026/2027"),
+        self.set_font("Ar", size=11)
+        self.set_text_color(45, 45, 45)
+        self.cell(0, 6, _ar(_txt("مشروع بحثي — نظام البكالوريا المصرية 2026/2027",
+                               "Research Project — Egyptian Baccalaureate 2026/2027")),
                   align="C")
         self.set_y(16)
         self.set_text_color(0, 0, 0)
@@ -252,15 +409,17 @@ def _cover(pdf, result):
     pdf.set_line_width(0.2)
 
     pdf.set_y(36)
-    pdf.set_font("Ar", size=14)
+    pdf.set_font("Ar", size=16)
     pdf.set_text_color(0, 0, 0)
     subj = cover.get("subject") or result.get("subject") or ""
-    pdf.cell(0, 9, _ar("مشروع بحثي في مادة " + str(subj)), align="C")
+    if _EN:
+        subj = _SUBJ_EN.get(str(subj).strip(), subj)
+    pdf.cell(0, 9, _ar(_txt("مشروع بحثي في مادة ", "Research Project in ") + str(subj)), align="C")
     pdf.ln(16)
 
     def label(text):
-        pdf.set_font("Ar", size=13)
-        pdf.set_text_color(180, 30, 30)
+        pdf.set_font("Ar", size=15)
+        pdf.set_text_color(150, 15, 15)
         pdf.cell(0, 9, _ar(text), align="C")
         pdf.ln(10)
         pdf.set_text_color(0, 0, 0)
@@ -271,11 +430,11 @@ def _cover(pdf, result):
         pdf.cell(0, 10, _ar(text), align="C")
         pdf.ln(11)
 
-    label("الموضوع")
+    label(_txt("الموضوع", "Topic"))
     value_line(cover.get("title") or result.get("title") or "", 15)
     pdf.ln(6)
 
-    label("اسم الطالب")
+    label(_txt("اسم الطالب", "Student"))
     team = cover.get("team") or []
     if team:
         for name in team:
@@ -284,60 +443,65 @@ def _cover(pdf, result):
         value_line("________________", 15)
     pdf.ln(6)
 
-    label("الصف")
-    value_line(cover.get("grade") or "ثانية ثانوي بكالوريا", 14)
+    label(_txt("الصف", "Grade"))
+    value_line(cover.get("grade") or _txt("ثانية ثانوي بكالوريا", "Second Secondary — Baccalaureate"), 14)
     pdf.ln(6)
 
-    label("اسم المدرسة")
+    label(_txt("اسم المدرسة", "School"))
     value_line("________________", 14)
     pdf.ln(6)
 
-    label("اسم المدرس")
+    label(_txt("اسم المدرس", "Teacher"))
     value_line("________________", 14)
 
     pdf.set_y(248)
-    pdf.set_font("Ar", size=13)
-    pdf.set_text_color(180, 30, 30)
-    pdf.cell(0, 10, _ar("العام الدراسي:"), align="C")
+    pdf.set_font("Ar", size=15)
+    pdf.set_text_color(150, 15, 15)
+    pdf.cell(0, 10, _ar(_txt("العام الدراسي:", "Academic Year:")), align="C")
     pdf.ln(11)
     value_line(cover.get("academic_year") or "2026 / 2027", 14)
 
 def _section(pdf, title, body, new_page=True):
     if new_page:
         pdf.add_page()
-    pdf.set_font("Ar", size=16)
+    pdf.set_font("Ar", size=17)
     pdf.set_text_color(15, 82, 87)
-    pdf.cell(0, 10, _ar(title), align="R")
+    pdf.cell(0, 10, _ar(title), align=_al())
     pdf.ln(12)
     pdf.set_text_color(0, 0, 0)
-    pdf.set_font("Ar", size=12)
-    _draw_para(pdf, body, line_h=7)
+    # بنقيس القسم الأول: لو زيادة بسيطة عن الصفحة، بنضغط السطور شوية عشان
+    # ما يطلعش سطرين لوحدهم في صفحة كاملة.
+    max_w = pdf.w - pdf.l_margin - pdf.r_margin
+    avail_h = pdf.h - pdf.b_margin - pdf.get_y()
+    _size, _lh = _fit_body(pdf, [str(body or "")], avail_h, max_w)
+    pdf.set_font("Ar", size=_size)
+    _draw_flow(pdf, [("p", str(body or ""))], _lh)
 
 
 def _individual(pdf, sec, idx):
     pdf.add_page()
-    pdf.set_ar(16, bold=True)
+    pdf.set_ar(17, bold=True)
     pdf.set_text_color(15, 82, 87)
-    pdf.cell(0, 10, _ar(f"البحث الفردي رقم {idx}"), align="R")
+    pdf.cell(0, 10, _ar(_txt(f"البحث الفردي رقم {idx}", f"Individual Research No. {idx}")), align=_al())
     pdf.ln(12)
 
     # صندوق بيانات الطالب: خلفية فاتحة وإطار وخط عريض
     rows = []
     _student = str(sec.get("student_name") or "").strip()
     if _student:
-        rows.append("الطالب: " + _student)
+        rows.append(_txt("الطالب: ", "Student: ") + _student)
     _role = str(sec.get("role") or "").strip()
     if _role:
         rows.append(_role)
     _q = str(sec.get("question") or "").strip()
     if _q:
-        rows.append("السؤال الفرعي: " + _q)
+        rows.append(_txt("السؤال الفرعي: ", "Sub-question: ") + _q)
     _exec = str(sec.get("executed_part") or "").strip()
     if _exec:
         rows.append(_exec)
 
     if rows:
-        pad, line_h = 4.0, 8.0
+        pad, line_h = 4.0, 9.5
         x0 = pdf.l_margin
         w = pdf.w - pdf.l_margin - pdf.r_margin
         avail = w - 8
@@ -345,7 +509,7 @@ def _individual(pdf, sec, idx):
 
         # اللف بيحصل على النص المنطقي الأول وبعدين كل سطر بيتشكّل لوحده —
         # لو لفّينا بعد التشكيل، سطور الصندوق بتطلع بترتيب مقلوب.
-        pdf.set_ar(13, bold=True)
+        pdf.set_ar(15, bold=True)
         wrapped = []
         for r in rows:
             wrapped.extend(_wrap_lines_by_width(pdf, r, avail) or [r])
@@ -358,50 +522,63 @@ def _individual(pdf, sec, idx):
         pdf.set_line_width(0.2)
         pdf.set_draw_color(0, 0, 0)
 
-        pdf.set_ar(13, bold=True)
+        pdf.set_ar(15, bold=True)
         pdf.set_text_color(20, 20, 90)
         y = y0 + pad
         for ln in wrapped:
             pdf.set_y(y)
             pdf.set_x(x0 + 4)
-            pdf.cell(avail, line_h, _ar(ln), align="R")
+            pdf.cell(avail, line_h, _ar(ln), align=_al())
             y += line_h
         pdf.set_y(y0 + box_h + 6)
         pdf.set_text_color(0, 0, 0)
 
-    pdf.set_ar(12)
-    for para in sec.get("paragraphs") or []:
-        _draw_para(pdf, para, line_h=7)
-        pdf.ln(3)
-    kp = sec.get("key_points") or []
+    paras = [str(_p) for _p in (sec.get("paragraphs") or [])]
+    kp = [str(_p) for _p in (sec.get("key_points") or [])]
+
+    # نفس فكرة القسم: نقيس الفقرات + أهم النقاط قبل ما نكتب، ونضغط لو زيادة
+    # بسيطة، بدل ما سطر واحد يطلع لوحده في صفحة.
+    max_w = pdf.w - pdf.l_margin - pdf.r_margin
+    avail_h = pdf.h - pdf.b_margin - pdf.get_y()
+    _size, _lh = BODY_SIZE, LINE_H
+    for _s, _l in _FIT_STEPS:
+        pdf.set_ar(_s)
+        _need = sum(_measure_lines(pdf, _t, max_w) for _t in paras) * _l
+        _need += max(0, len(paras) - 1) * 3
+        if kp:
+            pdf.set_ar(_s, bold=True)
+            _need += 11  # عنوان "أهم النقاط"
+            _need += sum(_measure_lines(pdf, "• " + _t, max_w) for _t in kp) * _l
+            _need += len(kp) * 1
+        if _need <= avail_h:
+            _size, _lh = _s, _l
+            break
+    else:
+        _size, _lh = _FIT_STEPS[-1]
+
+    pdf.set_ar(_size)
+    flow = [("p", t) for t in paras]
     if kp:
-        pdf.ln(3)
-        pdf.set_ar(12, bold=True)
-        pdf.set_text_color(15, 82, 87)
-        pdf.cell(0, 8, _ar("أهم النقاط:"), align="R")
-        pdf.ln(8)
-        pdf.set_text_color(0, 0, 0)
-        pdf.set_ar(12)
-        for pt in kp:
-            _draw_para(pdf, "• " + str(pt), line_h=7)
-            pdf.ln(1)
+        flow.append(("h", _txt("أهم النقاط:", "Key Points:")))
+        flow.extend(("b", "• " + t) for t in kp)
+    _draw_flow(pdf, flow, _lh)
 
 
 def _references(pdf, refs):
     pdf.add_page()
-    pdf.set_font("Ar", size=16)
+    pdf.set_font("Ar", size=17)
     pdf.set_text_color(15, 82, 87)
-    pdf.cell(0, 10, _ar("المراجع والمصادر"), align="R")
+    pdf.cell(0, 10, _ar(_txt("المراجع والمصادر", "References")), align=_al())
     pdf.ln(12)
     pdf.set_text_color(0, 0, 0)
-    pdf.set_font("Ar", size=11)
+    pdf.set_font("Ar", size=BODY_SIZE)
     for i, r in enumerate(refs or [], 1):
         line = f"{i}. {r}"
         if _AR_RE.search(str(r)):
-            _draw_para(pdf, line, line_h=7)
+            _draw_para(pdf, line, line_h=LINE_H)
         else:
             # مرجع لاتيني بالكامل: يتكتب LTR عادي، بدون تشكيل ولا bidi.
-            pdf.multi_cell(0, 7, line, align="L")
+            pdf.multi_cell(0, 8, line, align="L")
         pdf.ln(2)
 
 
@@ -410,6 +587,8 @@ _INDEX_KEYS = (
     ("فهرس", "index"),
     ("مقدمة", "intro"),
     ("أبحاث", "individual"),
+    # "البحث الفردي" مش بيطابق "أبحاث" ولا "فردية"، فكان بيطلع من غير رقم صفحة
+    ("فردي", "individual"),
     ("فردية", "individual"),
     ("تطبيق", "practical"),
     ("خلاصة", "conclusion"),
@@ -417,6 +596,16 @@ _INDEX_KEYS = (
     ("مراجع", "references"),
     ("ذكاء", "ai"),
     ("إقرار", "ai"),
+    # النسخة الإنجليزية
+    ("cover", "cover"),
+    ("table of contents", "index"),
+    ("contents", "index"),
+    ("introduction", "intro"),
+    ("individual", "individual"),
+    ("practical", "practical"),
+    ("conclusion", "conclusion"),
+    ("references", "references"),
+    ("disclosure", "ai"),
 )
 
 
@@ -430,6 +619,9 @@ def _index_page_for(label, pages):
 
 
 def _build_ministry_pdf(font, result, pages=None):
+    global _EN
+    _lang = str((result or {}).get("language") or "").strip().lower()
+    _EN = _lang in ("english", "en", "الإنجليزية", "انجليزي")
     """يبني الـPDF ويرجّع (pdf, marks). لو pages اتمررت، الفهرس بيتكتب بأرقام الصفحات."""
     pdf = _MinistryPDF(font)
     marks = {}
@@ -441,29 +633,47 @@ def _build_ministry_pdf(font, result, pages=None):
     # 2) فهرس
     pdf.add_page()
     marks["index"] = pdf.page_no()
-    pdf.set_font("Ar", size=16)
+    pdf.set_font("Ar", size=17)
     pdf.set_text_color(15, 82, 87)
-    pdf.cell(0, 10, _ar("الفهرس"), align="R")
+    pdf.cell(0, 10, _ar(_txt("الفهرس", "Table of Contents")), align=_al())
     pdf.ln(12)
     pdf.set_text_color(0, 0, 0)
-    pdf.set_font("Ar", size=12)
+    pdf.set_font("Ar", size=BODY_SIZE)
     idx_items = result.get("index") or [
         "الغلاف", "الفهرس", "المقدمة المشتركة", "الأبحاث الفردية للطلاب",
         "التطبيق العملي", "الخلاصة والنتائج والتوصيات",
         "المراجع والمصادر", "إقرار استخدام الذكاء الاصطناعي",
     ]
+    # الموديل بيرجّع "المراجع وإقرار الذكاء الاصطناعي" كبند واحد، والاتنين في
+    # الحقيقة صفحتين منفصلتين. من غير التقسيم ده الفهرس بيشاور على صفحة
+    # المراجع بس، وصفحة الإقرار بتفضل برّه الفهرس خالص.
+    _split_idx = []
+    for _it in idx_items:
+        _t = str(_it)
+        if "مراجع" in _t and ("إقرار" in _t or "ذكاء" in _t):
+            _split_idx.append("المراجع والمصادر")
+            _split_idx.append("إقرار استخدام الذكاء الاصطناعي")
+        else:
+            _split_idx.append(_t)
+    idx_items = _split_idx
+    # الفهرس جاي من الموديل ومش مضمون. لازم صفحة المراجع وصفحة الإقرار يفضلوا
+    # فيه، وإلا القارئ مش هيعرف إنهم موجودين أصلًا.
+    if not any("مراجع" in str(_x) for _x in idx_items):
+        idx_items.append("المراجع والمصادر")
+    if not any(("إقرار" in str(_x) or "ذكاء" in str(_x)) for _x in idx_items):
+        idx_items.append("إقرار استخدام الذكاء الاصطناعي")
     for it in idx_items:
         line = str(it)
         if pages:
             page_no = _index_page_for(it, pages)
             if page_no:
                 line = f"{line}  ....  {page_no}"
-        pdf.cell(0, 8, _ar(line), align="R")
+        pdf.cell(0, 8, _ar(line), align=_al())
         pdf.ln(8)
 
     # 3) المقدمة
     marks["intro"] = pdf.page_no() + 1
-    _section(pdf, "المقدمة المشتركة", result.get("introduction") or "")
+    _section(pdf, _txt("المقدمة المشتركة", "Introduction"), result.get("introduction") or "")
 
     # 4) الأبحاث الفردية
     marks["individual"] = pdf.page_no() + 1
@@ -472,11 +682,11 @@ def _build_ministry_pdf(font, result, pages=None):
 
     # 5) التطبيق العملي
     marks["practical"] = pdf.page_no() + 1
-    _section(pdf, "التطبيق العملي", result.get("practical_application") or "")
+    _section(pdf, _txt("التطبيق العملي", "Practical Application"), result.get("practical_application") or "")
 
     # 6) الخلاصة
     marks["conclusion"] = pdf.page_no() + 1
-    _section(pdf, "الخلاصة والنتائج والتوصيات", result.get("conclusion") or "")
+    _section(pdf, _txt("الخلاصة والنتائج والتوصيات", "Conclusion and Recommendations"), result.get("conclusion") or "")
 
     # 7) المراجع
     marks["references"] = pdf.page_no() + 1
@@ -484,7 +694,7 @@ def _build_ministry_pdf(font, result, pages=None):
 
     # 8) إقرار الذكاء الاصطناعي
     marks["ai"] = pdf.page_no() + 1
-    _section(pdf, "إقرار استخدام الذكاء الاصطناعي",
+    _section(pdf, _txt("إقرار استخدام الذكاء الاصطناعي", "AI Use Disclosure"),
              result.get("ai_disclosure")
              or "تم استخدام أدوات الذكاء الاصطناعي كمساعد في البحث والتنظيم "
                 "والصياغة وفق ضوابط وزارة التربية والتعليم. الطالب مسؤول عن مراجعة "

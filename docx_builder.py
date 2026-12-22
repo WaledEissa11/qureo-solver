@@ -2,6 +2,25 @@
 import io
 import zipfile
 
+# ── لغة المستند (واجهة الموقع عربية دايمًا؛ ده للمستند بس) ──
+_EN = False
+
+
+def _t(ar, en):
+    return en if _EN else ar
+
+
+try:
+    from subject_names import subj_en as _subj_en
+except Exception:  # الملف ناقص؟ منكسرش التصدير
+    def _subj_en(s):
+        return s
+
+
+def _subj(s):
+    """اسم المادة بالشكل اللي يليق بلغة المستند."""
+    return _subj_en(s) if _EN else s
+
 
 def _esc(s):
     return (str(s or '')
@@ -13,14 +32,17 @@ def _esc(s):
 
 
 def _para_single(text, size=24, bold=False, color=None, align=None):
-    run_props = ['<w:rtl/>', '<w:lang w:bidi="ar-EG"/>']
+    if _EN:
+        run_props = ['<w:lang w:val="en-US"/>']
+    else:
+        run_props = ['<w:rtl/>', '<w:lang w:bidi="ar-EG"/>']
     if bold:
         run_props.append('<w:b/><w:bCs/>')
     if color:
         run_props.append(f'<w:color w:val="{color}"/>')
     run_props.append(f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>')
 
-    para_props = ['<w:bidi/>']
+    para_props = [] if _EN else ['<w:bidi/>']
     if align:
         para_props.append(f'<w:jc w:val="{align}"/>')
 
@@ -47,70 +69,73 @@ def _page_break():
 
 
 def build_docx_bytes(data):
+    global _EN
+    _EN = str((data or {}).get("language") or "").strip().lower().startswith("en")
     paras = []
 
     cover = data.get("cover") or {}
     paras.append(_para(cover.get("ministry", ""), size=32, bold=True, color="0F5257", align="center"))
     paras.append(_para(cover.get("grade", ""), size=26, color="475569", align="center"))
-    paras.append(_para(f"العام الدراسي: {cover.get('academic_year', '')}", size=22, color="64748B", align="center"))
+    paras.append(_para(_t(f"العام الدراسي: {cover.get('academic_year', '')}", f"Academic Year: {cover.get('academic_year', '')}"), size=22, color="64748B", align="center"))
     paras.append(_para("", size=20))
-    paras.append(_para(f"مادة: {data.get('subject', '')}", size=26, bold=True, color="0F5257", align="center"))
+    paras.append(_para(_t(f"مادة: {data.get('subject', '')}", f"Subject: {_subj(data.get('subject', ''))}"), size=26, bold=True, color="0F5257", align="center"))
     paras.append(_para(data.get("title", ""), size=44, bold=True, color="0F172A", align="center"))
     paras.append(_para("", size=20))
-    paras.append(_para("فريق البحث:", size=28, bold=True, color="0F5257", align="center"))
+    paras.append(_para(_t("فريق البحث:", "Research Team:"), size=28, bold=True, color="0F5257", align="center"))
     for name in cover.get("team") or []:
         paras.append(_para(f"• {name}", size=24, align="center"))
     paras.append(_page_break())
 
-    paras.append(_para("فهرس البحث", size=32, bold=True, color="0F5257"))
+    paras.append(_para(_t("فهرس البحث", "Table of Contents"), size=32, bold=True, color="0F5257"))
     for i, item in enumerate(data.get("index") or [], 1):
         paras.append(_para(f"{i}. {item}", size=24))
     paras.append(_page_break())
 
-    paras.append(_para("المقدمة المشتركة", size=32, bold=True, color="0F5257"))
+    paras.append(_para(_t("المقدمة المشتركة", "Introduction"), size=32, bold=True, color="0F5257"))
     paras.append(_para(data.get("introduction", ""), size=24))
     paras.append(_page_break())
 
     for i, sec in enumerate(data.get("individual_research") or [], 1):
         paras.append(_para(
-            f"البحث الفردي {i} — {sec.get('student_name', '')}",
+            _t(f"البحث الفردي {i} — ", f"Individual Research {i} — ") + str(sec.get('student_name', '')),
             size=26, bold=True, color="0F5257"))
-        paras.append(_para(f"السؤال الفرعي: {sec.get('question', '')}", size=22, color="475569"))
+        paras.append(_para(_t(f"السؤال الفرعي: {sec.get('question', '')}", f"Research question: {sec.get('question', '')}"), size=22, color="475569"))
         if sec.get("role"):
-            paras.append(_para(f"الدور: {sec.get('role', '')}", size=22, color="475569"))
+            paras.append(_para(_t(f"الدور: {sec.get('role', '')}", f"Role: {sec.get('role', '')}"), size=22, color="475569"))
         if sec.get("executed_part"):
-            paras.append(_para(f"الجزء المنفذ: {sec.get('executed_part', '')}", size=22, color="475569"))
+            paras.append(_para(_t(f"الجزء المنفذ: {sec.get('executed_part', '')}", f"Part executed: {sec.get('executed_part', '')}"), size=22, color="475569"))
         paras.append(_para(sec.get("heading", ""), size=28, bold=True))
         for p in sec.get("paragraphs") or []:
             paras.append(_para(p, size=24))
         kp = sec.get("key_points") or []
         if kp:
-            paras.append(_para("أهم النقاط:", size=24, bold=True, color="0F5257"))
+            paras.append(_para(_t("أهم النقاط:", "Key Points:"), size=24, bold=True, color="0F5257"))
             for k in kp:
                 paras.append(_para(f"• {k}", size=22))
         paras.append(_page_break())
 
     practical = data.get("practical_application") or ""
     if practical.strip():
-        paras.append(_para("التطبيق العملي", size=32, bold=True, color="0F5257"))
+        paras.append(_para(_t("التطبيق العملي", "Practical Application"), size=32, bold=True, color="0F5257"))
         paras.append(_para(practical, size=24))
         paras.append(_page_break())
 
-    paras.append(_para("الخلاصة والنتائج والتوصيات", size=32, bold=True, color="0F5257"))
+    paras.append(_para(_t("الخلاصة والنتائج والتوصيات", "Conclusion and Recommendations"), size=32, bold=True, color="0F5257"))
     paras.append(_para(data.get("conclusion", ""), size=24))
     paras.append(_page_break())
 
-    paras.append(_para("المراجع والمصادر", size=32, bold=True, color="0F5257"))
+    paras.append(_para(_t("المراجع والمصادر", "References"), size=32, bold=True, color="0F5257"))
     _flags = data.get("reference_flags") or []
     if _flags:
         _v = sum(1 for f in _flags if f == "verified")
-        paras.append(_para(f"روابط المصادر اللي اتفتحت آليًا: {_v} من {len(_flags)} — الباقي افتحه بنفسك قبل التسليم",
+        paras.append(_para(_t(f"روابط المصادر اللي اتفتحت آليًا: {_v} من {len(_flags)} — الباقي افتحه بنفسك قبل التسليم",
+                              f"Source links checked automatically: {_v} of {len(_flags)} — open the rest yourself before submitting"),
                            size=20, color="64748B"))
     for i, ref in enumerate(data.get("references") or [], 1):
-        _mark = "  (محتاج مراجعة)" if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
+        _mark = _t("  (محتاج مراجعة)", "  (needs review)") if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
         paras.append(_para(f"{i}. {ref}{_mark}", size=22))
     paras.append(_para("", size=20))
-    paras.append(_para("إقرار استخدام أدوات الذكاء الاصطناعي:", size=24, bold=True, color="B45309"))
+    paras.append(_para(_t("إقرار استخدام أدوات الذكاء الاصطناعي:", "AI Use Disclosure:"), size=24, bold=True, color="B45309"))
     paras.append(_para(data.get("ai_disclosure", ""), size=22))
 
     body = "".join(paras)

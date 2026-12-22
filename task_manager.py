@@ -46,17 +46,53 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def create_task(initial_data=None):
+def pdf_cache_path(task_id, template="ministry"):
+    """مسار نسخة PDF محفوظة لمهمة معيّنة."""
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_cache")
+    try:
+        os.makedirs(d, exist_ok=True)
+    except Exception:
+        return None
+    safe = "".join(c for c in str(task_id) if c.isalnum() or c in "-_")[:60]
+    return os.path.join(d, safe + "_" + str(template)[:20] + ".pdf")
+
+
+def prebuild_pdf(task_id, result, delay=3.0):
+    """يبني الـPDF في الخلفية أول ما البحث يخلص.
+
+    التوليد بيبني المستند مرتين، فبدل ما الطالب يستنى وقت التحميل، بنعمله
+    هنا مرة واحدة والملف يبقى جاهز لما يدوس.
+    """
+    try:
+        if delay:
+            time.sleep(delay)
+        path = pdf_cache_path(task_id)
+        if not path or os.path.exists(path):
+            return
+        from ministry_pdf import build_ministry_pdf_bytes
+        data = build_ministry_pdf_bytes(result)
+        if not data or len(data) < 800:
+            return
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def create_task(initial_data=None, created_by=""):
     task_id = uuid.uuid4().hex[:12]
     ts = now()
     data = initial_data if initial_data else {}
     cp = json.dumps(data, ensure_ascii=False)
     kind, title = task_label(data)
+    who = str(created_by or data.get("created_by") or "").strip()[:40]
     with get_db() as db:
         db.execute(
             "INSERT INTO tasks (id, status, progress, created_at, updated_at, error, "
-            "checkpoint_data, kind, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (task_id, "created", 0, ts, ts, None, cp, kind, title),
+            "checkpoint_data, kind, title, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (task_id, "created", 0, ts, ts, None, cp, kind, title, who or None),
         )
     return task_id
 
@@ -225,6 +261,28 @@ def _ai_worker(task_id, stop_event):
         )
         update_task(task_id, status="completed", progress=100)
         add_log(task_id, "اكتملت المهمة بنجاح.")
+        try:
+            import tg_notify
+            tg_notify.notify_task_done(task_id, result, original)
+        except Exception as _tg_e:
+            add_log(task_id, "تعذر إرسال تيليجرام: " + str(_tg_e)[:120])
+        # إشعار تليجرام لكل اللي عملوا /start، باسم صاحب البحث الحقيقي
+        try:
+            import tg_bot
+            _ttl = str((result or {}).get("title") or task.get("title") or "").strip()
+            _by = str(task.get("created_by")
+                      or original.get("created_by") or "").strip()
+            if _ttl:
+                tg_bot.notify(_ttl, _by)
+        except Exception:
+            pass
+        # بناء الـPDF في الخلفية عشان يبقى جاهز لما يدوس تحميل
+        if task_data.get("task_type") == "research":
+            try:
+                threading.Thread(target=prebuild_pdf, args=(task_id, result),
+                                 daemon=True).start()
+            except Exception:
+                pass
     except Exception as exc:
         try:
             if stop_event.is_set():
@@ -350,7 +408,9 @@ def schedule_pending_resumes():
 
 # سقف المهام المتزامنة. على تليفون (Termux) كل مهمة = thread + نداء شبكة
 # لمزوّد AI. من غير سقف، عشر مهام في نفس الوقت بيخلصوا الكوتة ويعلّقوا الجهاز.
-MAX_CONCURRENT_TASKS = int(os.getenv("QUREO_MAX_TASKS", "2"))
+# 3 مهام في نفس الوقت — الموقع بيستخدمه أكتر من موبايل، وكان 2
+# فالتالت يستنى أو يترفض.
+MAX_CONCURRENT_TASKS = int(os.getenv("QUREO_MAX_TASKS", "3"))
 
 
 def _running_count():
@@ -359,6 +419,30 @@ def _running_count():
             "SELECT COUNT(*) AS n FROM tasks WHERE status IN ('running','stopping')"
         ).fetchone()
     return int(row["n"] or 0) if row else 0
+
+
+def reconcile_task(task):
+    """مهمة مكتوب عليها running ومفيش thread ليها في العملية دي = ماتت.
+
+    لما التطبيق يتقفل أو الموبايل يقتله والمهمة شغالة، الصف بيفضل running
+    للأبد: الشاشة بتفضل واقفة على 66% ومفيش زرار استئناف ومفيش رسالة خطأ.
+    هنا بنحوّلها interrupted عشان زرار الاستئناف يظهر والمحتوى المحفوظ يتحمّل.
+    """
+    if not task:
+        return task
+    if task.get("status") not in ("running", "stopping"):
+        return task
+    tid = task.get("id")
+    if not tid or tid in RUNNING_THREADS:
+        return task
+    msg = ("المهمة وقفت قبل ما تخلص (التطبيق أو الموبايل قفلها). "
+           "اللي خلص محفوظ — اضغط استئناف وهي تكمل من نفس المكان.")
+    try:
+        update_task(tid, status="interrupted", error=msg)
+        add_log(tid, msg)
+    except Exception:
+        pass
+    return get_task(tid)
 
 
 def _launch_task(task_id):
@@ -411,7 +495,8 @@ def _create_and_launch(task_data, label="task"):
         if _running_count() >= MAX_CONCURRENT_TASKS:
             raise RuntimeError(
                 f"في {MAX_CONCURRENT_TASKS} مهام شغالة بالفعل. استنى واحدة تخلص أو قف واحدة الأول.")
-        task_id = create_task(initial_data=task_data)
+        task_id = create_task(initial_data=task_data,
+                              created_by=task_data.get("created_by") or "")
         try:
             if not _launch_task(task_id):
                 raise RuntimeError(f"Could not start {label}")

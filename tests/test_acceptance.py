@@ -8,6 +8,7 @@
 - اللي محتاج مفتاح AI حقيقي أو جهاز واليد بيتخطى بـ skipTest ورسالة بتقول
   الأمر اللي يتشغل. مفيش تست بيعدّي وهو مش بيقيس حاجة.
 """
+import os
 import io
 import json
 import os
@@ -319,6 +320,8 @@ class TestRealProviderGeneration(TempDB):
     """محتاج مفتاح AI حقيقي — بيتخطى هنا عن قصد."""
 
     def test_real_model_generates_a_full_paper(self):
+        if os.getenv("BAHTHLAB_REAL_AI") != "1":
+            self.skipTest("تست الموديل الحقيقي — BAHTHLAB_REAL_AI=1 لتشغيله")
         chain = ai_providers.AIChain()
         if not getattr(chain, "providers", None):
             self.skipTest("مفيش مفتاح AI على الجهاز ده. الأمر: python acceptance_phone.py "

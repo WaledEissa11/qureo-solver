@@ -1,5 +1,6 @@
 """SQLite schema v3 — tasks, logs, settings."""
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -39,6 +40,35 @@ def _ensure_column(db, table, column, definition):
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _owner_name():
+    """صاحب الموقع: QUREO_OWNER، وإلا يوزر الـbasic auth."""
+    n = os.getenv("QUREO_OWNER", "").strip()
+    if not n:
+        a = os.getenv("QUREO_BASIC_AUTH", "").strip()
+        if ":" in a:
+            n = a.split(":", 1)[0].strip()
+    return n[:80]
+
+
+def _backfill_owner(db):
+    """مرة واحدة: الأبحاث اللي اتسجلت قبل عمود owner بتتنسب لصاحب الموقع."""
+    n = _owner_name()
+    if not n:
+        return
+    try:
+        done = db.execute(
+            "SELECT value FROM settings WHERE key='owner_backfill'").fetchone()
+        if done:
+            return
+        db.execute("UPDATE tasks SET owner=? WHERE owner IS NULL OR owner=''", (n,))
+        db.execute(
+            "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
+            ("owner_backfill", n, now_iso()))
+        print("  [backfill] الأبحاث القديمة اتنسبت لـ " + n)
+    except Exception:
+        pass
 
 
 def init_db():
@@ -92,6 +122,9 @@ def init_db():
             ("finished_at", "TEXT"),
             ("kind", "TEXT"),
             ("title", "TEXT"),
+            # مين عمل البحث فعلاً. قبل كده الواجهة كانت بتعرض اسم اللي فاتح
+            # الصفحة دلوقتي، فكل المهام كانت بتظهر باسم واحد.
+            ("created_by", "TEXT"),
         ]:
             _ensure_column(db, "tasks", col, d)
         db.execute("CREATE INDEX IF NOT EXISTS idx_task_logs_task ON task_logs(task_id)")

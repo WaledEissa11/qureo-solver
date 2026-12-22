@@ -13,7 +13,7 @@
 </head>
 <body>
 <div id="toasts"></div>
-<header class="sticky top-0 z-50 bg-[#06030c]/85 backdrop-blur-xl border-b border-white/5">
+<header class="sticky top-0 z-50 bg-[#06030c] border-b border-white/5">
 <div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
   <div class="flex items-center gap-2.5">
     <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-purple-600 to-yellow-500 flex items-center justify-center font-black text-black text-base">BL</div>
@@ -44,7 +44,7 @@
       <button id="m-guided" onclick="setMode('guided')">🎓 Guided</button>
     </div>
     <label class="block text-[13px] font-bold mb-1">المادة *</label>
-    <select id="rSubject" class="field">
+    <select id="rSubject" class="field" onchange="autoLangForSubject(this.value)">
   <optgroup label="📚 المواد الأساسية — لكل الطلاب">
     <option value="اللغة العربية">اللغة العربية</option>
     <option value="اللغة الإنجليزية">اللغة الإنجليزية</option>
@@ -112,6 +112,7 @@
       <div class="term-head">
         <span class="dot bg-red-500/80"></span><span class="dot bg-yellow-500/80"></span><span class="dot bg-green-500/80"></span>
         <span class="text-[10.5px] text-gray-500 font-code mr-1">agent.log</span>
+        <button id="rResumeBtn" onclick="resumeResearch()" class="hidden ms-auto text-[11px] font-bold text-green-300 bg-green-900/40 border border-green-500/40 rounded-lg px-2.5 py-1">▶ استئناف</button>
         <button id="rStopBtn" onclick="stopResearch()" class="hidden ms-auto text-[11px] font-bold text-red-300 bg-red-900/40 border border-red-500/40 rounded-lg px-2.5 py-1">■ إيقاف</button>
       </div>
       <div id="rLogs" class="p-3 overflow-y-auto font-code text-gray-300 flex-1" style="max-height:280px">
@@ -245,7 +246,7 @@
   <button data-tab="settings" class="bnavbtn" onclick="setTab('settings')">⚙️<span>الإعدادات</span></button>
 </nav>
 <script>window.__BH_TOPICS__ = {{ topics|tojson }};</script>
-<script src="{{ url_for('static', filename='js/app.js') }}?v=110"></script>
+<script src="{{ url_for('static', filename='js/app.js') }}?v=113"></script>
   <script src="/static/js/features.js?v=107" defer></script>
 <script src="/static/js/compare.js?v=107" defer></script>
 <!-- ============================================================
@@ -716,8 +717,9 @@ setTimeout(build,600);
 })();
 </script>
 
+<script src="/static/js/bh_ui_stage.js?v=1"></script>
 <script src="/static/js/marwal_gate_v2.js?v=5" defer></script>
 <script src="/static/js/transitions.js?v=6" defer></script>
-<script src="/static/js/ui-polish.js?v=5" defer></script>
+<script src="/static/js/ui-polish.js?v=6" defer></script>
 </body>
 </html>

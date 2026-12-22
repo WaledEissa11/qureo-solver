@@ -17,9 +17,11 @@ if [ -z "${QUREO_BASIC_AUTH:-}" ] && [ -f "$HOME/.qureo_env" ]; then
   set +a
 fi
 
+# الباسورد اختياري دلوقتي: من غيره الموقع بيفتح على طول.
+# اللي بيفتح الموقع هو اللينك نفسه، فخليه لناس تعرفها.
 if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
-  echo "ERROR: Set QUREO_BASIC_AUTH=username:strong-password in .env before enabling LAN access."
-  exit 1
+  export QUREO_ALLOW_TUNNEL_NO_AUTH=1
+  echo "MODE: بدون باسورد — أي حد معاه اللينك يفتح الموقع."
 fi
 
 ACTIVE=$(python3 -c 'import sqlite3; db=sqlite3.connect("data/qureo_v6.db"); print(db.execute("SELECT COUNT(*) FROM tasks WHERE status IN (?,?)", ("running", "stopping")).fetchone()[0])' 2>/dev/null || echo 0)
@@ -38,9 +40,9 @@ mkdir -p logs
 nohup python3 app.py > logs/server.log 2>&1 &
 sleep 3
 echo "=== health ==="
-curl -fsS -u "$QUREO_BASIC_AUTH" http://127.0.0.1:"${QUREO_PORT:-5000}"/health || {
+curl -fsS ${QUREO_BASIC_AUTH:+-u "$QUREO_BASIC_AUTH"} http://127.0.0.1:"${QUREO_PORT:-5000}"/health || {
   echo "Server did not become healthy; inspect logs/server.log"
   exit 1
 }
 echo ""
-echo "Server is running. Use bash tunnel.sh only after confirming authentication is configured."
+echo "Server is running. شغّل tunnel.sh عشان تطلع اللينك."

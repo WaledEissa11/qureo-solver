@@ -68,6 +68,33 @@ _FAKE_REF_PATTERNS = [
 ]
 
 
+# التطبيق مش بيعمل تجربة ولا استبيان؛ أي رقم أو نسبة في «التطبيق العملي»
+# بيبقى مُختلق. الأنماط دي بتمسك الادعاءات دي.
+_FABRICATED_PATTERNS = [
+    r"\d+(?:\.\d+)?\s*%",
+    r"(?:عينة|استبيان|استبانة|استطلاع|مقابلات?)[^.،]{0,30}?\d+",
+    r"\d+\s*(?:طالب|طالبة|شاب|شابة|فرد|مبحوث|مشارك|مستجيب)",
+    r"(?:أظهرت|كشفت|أوضحت|بينت)\s+(?:النتائج|الدراسة|التحليل)[^.،]{0,40}?\d",
+]
+
+
+def find_fabricated_claims(text):
+    """أرقام ونسب بتدّعي إنها نتائج تجربة حقيقية."""
+    out = []
+    s = str(text or "")
+    for pat in _FABRICATED_PATTERNS:
+        for m in re.finditer(pat, s):
+            out.append(m.group(0)[:80])
+    return out
+
+
+def strip_fabricated_sentences(text):
+    """يشيل الجمل اللي فيها ادعاء نتائج، ويرجّع (النص النضيف، عدد المحذوف)."""
+    parts = [x for x in re.split(r"(?<=[.!؟])\s+", str(text or "")) if x.strip()]
+    kept = [x for x in parts if not find_fabricated_claims(x)]
+    return " ".join(kept).strip(), len(parts) - len(kept)
+
+
 def check_fake_references(master):
     """يرجّع قائمة بالمشاكل في المراجع (DOIs مكذوبة، اسم مؤلف placeholder، إلخ)."""
     issues = []
@@ -81,10 +108,11 @@ def check_fake_references(master):
             continue
         if "المؤلف" in s and _re_ref.search(r"المؤلف\s*[,،]\s*\d{4}", s):
             issues.append({"idx": i, "reason": "placeholder author (المؤلف)"})
-        if _re_ref.search(r"\b12345\b|\b67890\b", s):
+        if _re_ref.search(r"10\.\d{4,}/(?:12345|67890)\b", s):
             issues.append({"idx": i, "reason": "sequential fake DOI"})
-        doi_m = _re_ref.search(r"10\.\d{4,9}(/?)", s)
-        if doi_m and doi_m.group(1) != "/":
+        has_doi = _re_ref.search(r"10\.\d{4,}/", s)
+        bare_doi = _re_ref.search(r"10\.\d{4,}\b", s)
+        if bare_doi and not has_doi:
             issues.append({"idx": i, "reason": "malformed DOI (no slash)"})
         # مرجع أقل من 30 حرف (بدون مؤلف/عنوان)
         if len(s) < 30:

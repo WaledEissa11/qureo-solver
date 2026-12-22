@@ -7,6 +7,32 @@ from fpdf import FPDF
 
 BASE = Path(__file__).parent
 
+# ── لغة المستند ──────────────────────────────────────────────
+# واجهة الموقع عربية دايمًا؛ ده بيخصّ المستند نفسه بس.
+_EN = False
+try:
+    from subject_names import subj_en as _subj_en
+except Exception:  # الملف ناقص؟ منكسرش التصدير
+    def _subj_en(s):
+        return s
+
+
+def _subj(s):
+    """اسم المادة بالشكل اللي يليق بلغة المستند."""
+    return _subj_en(s) if _EN else s
+
+_AR_RE = re.compile(r"[\u0600-\u06FF]")
+
+
+def _t(ar, en):
+    """نص المستند حسب لغته."""
+    return en if _EN else ar
+
+
+def _dir():
+    """اتجاه المحاذاة حسب لغة المستند."""
+    return "L" if _EN else "R"
+
 # المحارف المسموح بها: ASCII + Latin-1 + كل نطاقات العربية + علامات الترقيم والرموز الشائعة
 _ALLOWED_RE = re.compile(
     r"[^\u0000-\u007F\u00A0-\u00FF"
@@ -86,6 +112,9 @@ _PCT_RE = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
 
 def _shape(text):
     clean = _sanitize(text)
+    if _EN and not _AR_RE.search(clean):
+        # إنجليزي خالص: مفيش تشكيل ولا bidi (bidi بيقلب ترقيمه ومسافاته)
+        return clean
     # bidi بيطلع "%60" بدل "60%"، فبنقدّم الـ % منطقيًا عشان تطلع صح.
     if "%" in clean:
         clean = _PCT_RE.sub(lambda m: "%" + m.group(1), clean)
@@ -142,6 +171,8 @@ class _PDF(FPDF):
 
 
 def build_pdf_bytes(data):
+    global _EN
+    _EN = str((data or {}).get("language") or "").strip().lower().startswith("en")
     font_path = _pick_font()
     latin_path = _pick_latin_font()
 
@@ -159,7 +190,8 @@ def build_pdf_bytes(data):
 
     pdf.add_page()
 
-    def para(text, size=12, h=7, align="R", color=(15, 23, 42), before=0, after=0):
+    def para(text, size=12, h=7, align=None, color=(15, 23, 42), before=0, after=0):
+        align = align or _dir()
         if before:
             pdf.ln(before)
         pdf.set_font("DocFont", size=size)
@@ -227,28 +259,28 @@ def build_pdf_bytes(data):
     pdf.set_line_width(0.4)
     pdf.rect(10, 10, 190, 277)
     pdf.ln(16)
-    para("مشروع بحثي في مادة " + str(data.get("subject", "")), 12, 7.5, "C", DARK, after=12)
-    label("الموضوع")
+    para(_t("مشروع بحثي في مادة ", "Research Project in ") + str(_subj(data.get("subject", ""))), 12, 7.5, "C", DARK, after=12)
+    label(_t("الموضوع", "Topic"))
     value(data.get("title", ""), 17)
-    label("فريق البحث")
+    label(_t("فريق البحث", "Research Team"))
     for name in c.get("team") or []:
         value(str(name), 15)
-    label("الصف")
+    label(_t("الصف", "Grade"))
     value(c.get("grade"), 14)
-    label("اسم المدرسة")
+    label(_t("اسم المدرسة", "School"))
     value(c.get("school"), 14)
-    label("اسم المدرس")
+    label(_t("اسم المدرس", "Teacher"))
     value(c.get("teacher") or c.get("supervisor"), 14)
     pdf.ln(14)
-    para("العام الدراسي: " + "\u202A" + str(c.get("academic_year", "")) + "\u202C", 13, 8, "C", DARK)
+    para(_t("العام الدراسي: ", "Academic Year: ") + str(c.get("academic_year", "")), 13, 8, "C", DARK)
 
     pdf.add_page()
-    para("فهرس البحث", 18, 10, "R", (15, 82, 87), after=4)
+    para(_t("فهرس البحث", "Table of Contents"), 18, 10, _dir(), (15, 82, 87), after=4)
     for i, item in enumerate(data.get("index") or [], 1):
         para(f"{i}. {item}", 12, 7)
 
     pdf.add_page()
-    para("المقدمة المشتركة", 18, 10, "R", (15, 82, 87), after=4)
+    para(_t("المقدمة المشتركة", "Introduction"), 18, 10, _dir(), (15, 82, 87), after=4)
     para(data.get("introduction", ""), 13, 7.5)
 
     for i, sec in enumerate(data.get("individual_research") or [], 1):
@@ -260,10 +292,10 @@ def build_pdf_bytes(data):
             pdf.set_text_color(255, 255, 255)
             pdf.set_font(_fam, "", 16)
             pdf.set_x(8)
-            pdf.multi_cell(pdf.w - 16, 10, _shape(f"البحث الفردي {i} — {sec.get('student_name', '')}"), align="R", fill=True)
+            pdf.multi_cell(pdf.w - 16, 10, _shape(_t(f"البحث الفردي {i} — ", f"Individual Research {i} — ") + str(sec.get('student_name', ''))), align=_dir(), fill=True)
             pdf.ln(3)
         except Exception:
-            para(f"البحث الفردي {i} — {sec.get('student_name', '')}", 16, 10, "R", (15, 82, 87))
+            para(_t(f"البحث الفردي {i} — ", f"Individual Research {i} — ") + str(sec.get('student_name', '')), 16, 10, _dir(), (15, 82, 87))
         # السؤال الفرعي في صندوق
         try:
             _fam2 = getattr(pdf, "font_family", None) or "Ar"
@@ -273,44 +305,45 @@ def build_pdf_bytes(data):
             pdf.set_text_color(71, 85, 105)
             pdf.set_font(_fam2, "", 11)
             pdf.set_x(8)
-            pdf.multi_cell(pdf.w - 16, 6.5, _shape("السؤال الفرعي: " + str(sec.get("question", ""))), align="R", border=1, fill=True)
+            pdf.multi_cell(pdf.w - 16, 6.5, _shape(_t("السؤال الفرعي: ", "Research question: ") + str(sec.get("question", ""))), align=_dir(), border=1, fill=True)
             pdf.ln(3)
         except Exception:
-            para("السؤال الفرعي: " + str(sec.get("question", "")), 11, 6.5, "R", (71, 85, 105))
+            para(_t("السؤال الفرعي: ", "Research question: ") + str(sec.get("question", "")), 11, 6.5, _dir(), (71, 85, 105))
         if sec.get("role"):
-            para("الدور: " + str(sec.get("role", "")), 11, 6.5, "R", (71, 85, 105))
+            para(_t("الدور: ", "Role: ") + str(sec.get("role", "")), 11, 6.5, _dir(), (71, 85, 105))
         if sec.get("executed_part"):
-            para("الجزء المنفذ: " + str(sec.get("executed_part", "")), 11, 6.5, "R", (71, 85, 105))
+            para(_t("الجزء المنفذ: ", "Part executed: ") + str(sec.get("executed_part", "")), 11, 6.5, _dir(), (71, 85, 105))
         if sec.get("heading"):
-            para(sec["heading"], 13.5, 8, "R", (15, 82, 87))
+            para(sec["heading"], 13.5, 8, _dir(), (15, 82, 87))
         for p in sec.get("paragraphs") or []:
             para(p, 13, 7.5)
         kp = sec.get("key_points") or []
         if kp:
-            para("أهم النقاط:", 12.5, 7, "R", (15, 82, 87))
+            para(_t("أهم النقاط:", "Key Points:"), 12.5, 7, _dir(), (15, 82, 87))
             for k in kp:
                 para("• " + str(k), 11.5, 6.8)
         if sec.get("word_count"):
-            para(f"(عدد الكلمات: {sec['word_count']})", 10, 6, "R", (100, 116, 139))
+            para(_t(f"(عدد الكلمات: {sec['word_count']})", f"(Word count: {sec['word_count']})"), 10, 6, _dir(), (100, 116, 139))
 
     practical = data.get("practical_application") or ""
     if practical.strip():
         pdf.add_page()
-        para("التطبيق العملي", 18, 10, "R", (15, 82, 87), after=4)
+        para(_t("التطبيق العملي", "Practical Application"), 18, 10, _dir(), (15, 82, 87), after=4)
         para(practical, 13, 7.5)
 
     pdf.add_page()
-    para("الخلاصة والنتائج والتوصيات", 18, 10, "R", (15, 82, 87), after=4)
+    para(_t("الخلاصة والنتائج والتوصيات", "Conclusion and Recommendations"), 18, 10, _dir(), (15, 82, 87), after=4)
     para(data.get("conclusion", ""), 13, 7.5)
 
     pdf.add_page()
-    para("المراجع والمصادر", 18, 10, "R", (15, 82, 87), after=4)
+    para(_t("المراجع والمصادر", "References"), 18, 10, _dir(), (15, 82, 87), after=4)
     _flags = data.get("reference_flags") or []
     if _flags:
         _v = sum(1 for f in _flags if f == "verified")
-        para(f"روابط المصادر اللي اتفتحت آليًا: {_v} من {len(_flags)} — الباقي افتحه بنفسك قبل التسليم", 10.5, 6, "R", (100, 116, 139), after=2)
+        para(_t(f"روابط المصادر اللي اتفتحت آليًا: {_v} من {len(_flags)} — الباقي افتحه بنفسك قبل التسليم",
+             f"Source links checked automatically: {_v} of {len(_flags)} — open the rest yourself before submitting"), 10.5, 6, _dir(), (100, 116, 139), after=2)
     for i, ref in enumerate(data.get("references") or [], 1):
-        _mark = "  (محتاج مراجعة)" if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
+        _mark = _t("  (محتاج مراجعة)", "  (needs review)") if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
         _ref_str = str(ref or "")
         _doi_url = None
         for _sep in ("https://doi.org/", "http://doi.org/", "https://", "http://"):
@@ -326,7 +359,7 @@ def build_pdf_bytes(data):
             para(f"{i}. {_ref_str}{_mark}", 12, 7)
     if data.get("ai_disclosure"):
         pdf.ln(8)
-        para("إقرار استخدام أدوات الذكاء الاصطناعي:", 12.5, 7, "R", (180, 83, 9))
+        para(_t("إقرار استخدام أدوات الذكاء الاصطناعي:", "AI Use Disclosure:"), 12.5, 7, _dir(), (180, 83, 9))
         para(data["ai_disclosure"], 11.5, 6.8)
 
     return bytes(pdf.output())

@@ -24,7 +24,10 @@
     '.btn:not(:disabled):active,.tabbtn:active,.langbtn:active{transform:scale(.97)}',
     /* لمعة MARWAL على كل العناوين في الموقع — مش العنوان الذهبي بس */
     '@keyframes bhShine{0%{background-position:200% 0}100%{background-position:-200% 0}}',
-    'h1,h2,h3,.gold,.gold-text,#mrwl-brand,.mg-brand{background-image:linear-gradient(90deg,#f6e3a1,#e8b84b 40%,#fff3c4 55%,#d9a63a 75%)!important;background-size:200% 100%!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important;animation:bhShine 4s linear infinite}',
+    /* اللمعة كانت animation لا نهائي على كل عنوان — ده كان بيخلي الموبايل
+       يعيد الرسم ٦٠ مرة في الثانية طول الوقت. التدرّج الذهبي نفسه فضل زي
+       ما هو، بس من غير الحركة اللانهائية. */
+    'h1,h2,h3,.gold,.gold-text,#mrwl-brand,.mg-brand{background-image:linear-gradient(90deg,#f6e3a1,#e8b84b 40%,#fff3c4 55%,#d9a63a 75%)!important;background-size:100% 100%!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}',
     '@keyframes bhCaret{0%,49%{opacity:1}50%,100%{opacity:0}}',
     
   ].join('');
@@ -64,7 +67,11 @@
     new MutationObserver(function () {
       var kids = box.children, n = kids.length;
       if (n > count) {
-        for (var i = Math.max(0, count); i < n; i++) reveal(kids[i]);
+        // السجل بيطلع عشرات السطور ورا بعض؛ clip-path متحرك على كل سطر
+        // كان بيكسر السلاسة على الموبايل. fade بسيط أرخص بكتير.
+        for (var i = Math.max(0, count); i < n; i++) {
+          if (kids[i]) kids[i].classList.add('bh-in');
+        }
       }
       count = n;
     }).observe(box, { childList: true });

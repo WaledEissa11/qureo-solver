@@ -13,8 +13,7 @@ if [ -z "${QUREO_BASIC_AUTH:-}" ] && [ -f "$HOME/.qureo_env" ]; then
   set +a
 fi
 if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
-  echo "ERROR: Configure QUREO_BASIC_AUTH in .env before opening ngrok."
-  exit 1
+  export QUREO_ALLOW_TUNNEL_NO_AUTH=1
 fi
 
 pkill -f "ngrok http" >/dev/null 2>&1
