@@ -275,19 +275,23 @@ def vendor_message(resp):
     return ""
 
 
-_SECRET_RE = re.compile(r"(?i)(key|token|secret|password)=([^&\s\"']+)")
+_SECRET_PATTERNS = (
+    (re.compile(r'(?i)([?&](?:key|api_key|apikey|token|access_token|refresh_token|secret|password)=)[^&\\s\\"\\\']+'), r'\\1***'),
+    (re.compile(r'''(?i)([\\\"']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)[\\\"']?\\s*[:=]\\s*[\\\"']?)[^\\\"'\\s,}&]+'''), r'\\1***'),
+    (re.compile(r'(?i)(authorization\\s*:\\s*bearer\\s+|bearer\\s+)[A-Za-z0-9._~+/-]+=*'), r'\\1***'),
+    (re.compile(r'AIza[0-9A-Za-z_\\-]{20,}'), '***'),
+    (re.compile(r'\\b(?:sk|gsk)[-_][A-Za-z0-9_\\-]{16,}\\b'), '***'),
+    (re.compile(r'\\b\\d{7,12}:[A-Za-z0-9_-]{30,}\\b'), '***'),
+)
 
 
 def redact(value):
-    """بيشيل أي مفتاح من نص قبل ما يتكتب في اللوج.
-
-    المزوّدين بيرجّعوا ساعات الـURL أو جسم الخطأ جوّاه ?key=... — ولو اتكتب
-    زي ما هو في logs/ai_errors.log، أي حد يشوف اللوج يشوف المفتاح.
-    """
+    """Remove common API keys, bearer credentials, and bot tokens from log text."""
     if not isinstance(value, str):
         return value
-    return _SECRET_RE.sub(r"\1=***", value)
-
+    for pattern, replacement in _SECRET_PATTERNS:
+        value = pattern.sub(replacement, value)
+    return value
 
 def log_failure(provider, model, status, size, body, extra=None):
     """كل فشل بيتكتب في logs/ai_errors.log بجسم الرد الخام كامل."""
@@ -312,8 +316,15 @@ def log_failure(provider, model, status, size, body, extra=None):
         }
         for k, v in (extra or {}).items():
             record[k] = redact(v) if isinstance(v, str) else v
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.chmod(path, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
+                fd = None
+                fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        finally:
+            if fd is not None:
+                os.close(fd)
         return str(path)
     except Exception:
         return None
@@ -590,7 +601,7 @@ class GeminiProvider(BaseProvider):
                     self._key_cooldown[key] = time.monotonic() + min(wait_s, 3600.0)
                 log_failure(self.name, self.model, 429, size, _resp_text(r),
                             {"kind": "rate_limited", "key_tail": key[-6:], "wait_s": wait_s,
-                             "headers": dict(getattr(r, "headers", {}) or {})})
+                             "headers": rate_headers(r)})
                 if self.pacer is not None:
                     # المزوّد طلب تهدئة: الفاصل لازم يكبر، وإلا هنفضل نضرب
                     # على نفس الباب بنفس السرعة لحد ما الحصة تخلص.
