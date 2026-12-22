@@ -687,6 +687,13 @@ class TestStyleGuardOnFinalText(TempDB):
 # 6) قطع الإنترنت أثناء التوليد
 # --------------------------------------------------------------------------
 class TestInternetCut(TempDB):
+    def setUp(self):
+        super().setUp()
+        # The offline-path test deliberately targets a closed loopback port.
+        safe_patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
+        safe_patcher.start()
+        self.addCleanup(safe_patcher.stop)
+
     def test_generation_raises_instead_of_faking_a_paper(self):
         stub = StubModel(fail_on="أنت مصمم مشروعات بحثية معتمد")
         with self.assertRaises(requests.exceptions.ConnectionError):
