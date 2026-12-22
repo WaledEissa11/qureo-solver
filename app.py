@@ -208,8 +208,8 @@ def guard():
     # Any non-local host accepted by the allowlist is externally reachable.
     # Do not let a newly supported tunnel domain skip the authentication gate.
     exposed = not _is_local and _host_allowed(request.host)
-    if exposed and not BASIC_AUTH and not ALLOW_TUNNEL_NO_AUTH:
-        return jsonify({"error": "Set QUREO_BASIC_AUTH before exposing the app through a tunnel"}), 403
+    if exposed and not BASIC_AUTH:
+        return jsonify({"error": "Set QUREO_BASIC_AUTH before exposing the app through a network or tunnel"}), 403
     if request.path.startswith('/api/research/topics') or request.path == '/health':
         return
     if BASIC_AUTH:
