@@ -116,6 +116,13 @@ class TestGenerationGates(unittest.TestCase):
     """The gate that stops AI-shaped text and unverifiable sources."""
 
     def setUp(self):
+        self.dns = mock.patch(
+            "source_check.socket.getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                          ("93.184.216.34", 443))],
+        )
+        self.dns.start()
+        self.addCleanup(self.dns.stop)
         import research_engine
         self.re = research_engine
         self.chain = mock.Mock()
