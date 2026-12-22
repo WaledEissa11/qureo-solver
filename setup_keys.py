@@ -27,7 +27,6 @@ def write_keys(env_path, groq, openrouter):
         if not line.startswith("GROQ_API_KEY=")
         and not line.startswith("OPENROUTER_API_KEY=")
         and not line.startswith("AI_CHAIN_ORDER=")
-        and not line.startswith("OPENROUTER_MODEL=")
     ]
     lines.extend([
         "",
