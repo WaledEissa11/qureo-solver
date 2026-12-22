@@ -83,7 +83,7 @@
     <textarea id="rTeam" class="field h-16 mb-1.5" placeholder="Walid, محمد, سارة, عمر, ليلى"></textarea>
     <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-3">
       <span id="teamCount" class="text-[11px] font-bold text-amber-400 whitespace-nowrap">0 / 5 طلاب</span>
-      <span class="text-[10px] text-gray-600 leading-snug">4-5 أسماء = الهيكل الرسمي الكامل</span>
+      <span class="text-xs text-gray-300 leading-relaxed font-medium">إضافة 4 إلى 5 أسماء تُكمل بيانات فريق البحث وفق الهيكل المطلوب.</span>
     </div>
     <label class="block text-[13px] font-bold mb-1">نتائج التطبيق العملي (اختياري)</label>
     <textarea id="rPractical" class="field h-20 mb-1.5" placeholder="اكتب أرقامك الحقيقية هنا — مثال: العينة 40 طالب، 26 وافقوا (65%)، 10 رفضوا (25%)، 4 محايدين (10%)"></textarea>
@@ -167,10 +167,12 @@
         </button>
       </div>
 
-      <div class="flex justify-between items-center mt-3">
-        <span class="text-[10.5px] text-gray-500">الملفات جاهزة على السيرفر — التحميل مباشر</span>
-        <button onclick="dlPPT()" class="btn btn-ghost px-3 py-1.5 rounded-lg text-[11px] font-bold text-orange-300 border-orange-500/30 hover:border-orange-400">+ PowerPoint</button>
-        <button onclick="dlJSON()" class="btn btn-ghost px-3 py-1.5 rounded-lg text-[11px] font-bold text-emerald-300 border-emerald-500/30 hover:border-emerald-400">+ JSON</button>
+      <div class="flex flex-wrap justify-between items-center mt-3 gap-2">
+        <span class="text-xs text-gray-300">تنسيقات إضافية</span>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="dlPPT()" class="btn btn-ghost min-h-11 px-4 py-2 rounded-lg text-xs font-bold text-orange-200 border-orange-500/30 hover:border-orange-400">PowerPoint</button>
+          <button onclick="dlJSON()" class="btn btn-ghost min-h-11 px-4 py-2 rounded-lg text-xs font-bold text-emerald-200 border-emerald-500/30 hover:border-emerald-400">JSON</button>
+        </div>
       </div>
     </div>
   </div>
