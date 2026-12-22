@@ -625,6 +625,12 @@ def variants_score():
 
 @app.after_request
 def add_no_cache(resp):
+    # Baseline browser hardening. HSTS is intentionally left to the HTTPS proxy;
+    # the app also supports local HTTP on Termux.
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if resp.mimetype == "text/html" or request.path.startswith("/static/"):
         resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         resp.headers["Pragma"] = "no-cache"
