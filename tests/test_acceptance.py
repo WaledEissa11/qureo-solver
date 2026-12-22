@@ -1271,11 +1271,12 @@ class TestPrivacy(TempDB):
         self.assertEqual(resp.status_code, 200)
         self.note(status=resp.status_code, password_required=False)
 
-    def test_start_script_does_not_require_or_load_a_site_password(self):
-        script = (BASE / "start.sh").read_text(encoding="utf-8")
-        self.assertIn("unset QUREO_BASIC_AUTH", script)
-        self.assertNotIn("Set QUREO_BASIC_AUTH", script)
-        self.note(password_required=False)
+    def test_sharing_scripts_do_not_require_a_site_password(self):
+        for name in ("start.sh", "start_public.sh", "start_share.sh"):
+            script = (BASE / name).read_text(encoding="utf-8")
+            self.assertIn("unset QUREO_BASIC_AUTH", script, name)
+            self.assertNotIn("Set QUREO_BASIC_AUTH", script, name)
+        self.note(scripts="start.sh,start_public.sh,start_share.sh", password_required=False)
 
     def test_settings_endpoint_never_returns_keys(self):
         resp = self.client.get("/api/settings", headers=HOST_HEADERS)
