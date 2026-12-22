@@ -123,8 +123,8 @@ setTab('research');setMode('express');loadDraft();updateTeamCount();loadTopics()
     }
 
     list.innerHTML = topics.map(function(t){
-      var safe = String(t).replace(/"/g, '&quot;');
-      return '<button type="button" data-topic="' + safe + '" style="text-align:right;width:100%;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#e7e3f0;font-size:12.5px;font-weight:600;cursor:pointer;">' + t + '</button>';
+      var safe = esc(t);
+      return '<button type="button" data-topic="' + safe + '" style="text-align:right;width:100%;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#e7e3f0;font-size:12.5px;font-weight:600;cursor:pointer;">' + safe + '</button>';
     }).join('');
 
     list.querySelectorAll('button[data-topic]').forEach(function(btn){
