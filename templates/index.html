@@ -691,11 +691,11 @@ function build(){
   var head=document.createElement('div');head.id='mrwl-subj-head';
   var title=document.createElement('strong');title.id='mrwl-subj-title';title.textContent='اختر المادة';
   var close=document.createElement('button');close.type='button';close.id='mrwl-subj-close';close.setAttribute('aria-label','إغلاق قائمة المواد');close.textContent='×';
-  var closeSheet=function(){sheet.classList.remove('on');document.body.style.overflow='';btn.focus();};close.addEventListener('click',closeSheet);sheet.addEventListener('keydown',function(e){if(e.key==='Escape'){closeSheet();}});
+  var closeSheet=function(){sheet.classList.remove('on');document.body.style.overflow='';btn.focus();};close.addEventListener('click',closeSheet);sheet.addEventListener('keydown',function(e){if(e.key==='Escape'){closeSheet();return;}if(e.key==='Tab'){var focusable=sheet.querySelectorAll('button:not([disabled])');if(!focusable.length){e.preventDefault();return;}var first=focusable[0],last=focusable[focusable.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
   head.appendChild(title);head.appendChild(close);panel.appendChild(head);sheet.appendChild(panel);
  document.body.appendChild(sheet);
  function row(o){
-  var d=document.createElement('div');d.className='mrwl-so'+(o.value===sel.value?' sel':'');
+  var d=document.createElement('button');d.type='button';d.className='mrwl-so'+(o.value===sel.value?' sel':'');d.setAttribute('aria-pressed',o.value===sel.value?'true':'false');
   var dot=document.createElement('span');dot.className='dot';
   var t=document.createElement('span');t.textContent=o.textContent;
   d.appendChild(dot);d.appendChild(t);
