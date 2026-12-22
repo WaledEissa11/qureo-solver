@@ -327,6 +327,9 @@
   100% { background-position: 300% 50%; }
 }
 
+#mrwl-gate .mrwl-subject-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#mrwl-gate .mrwl-subject-heading h2{margin:4px 0 10px}
+#mrwl-gate .mrwl-subject-close{flex:0 0 44px;width:44px;height:44px;border:1px solid #6650a4;border-radius:12px;background:#21163d;color:#f4ecff;font-size:20px;cursor:pointer}
 #mrwl-gate .mrwl-step { text-align: center; }
 #mrwl-gate h1 { margin: 4px 0 6px; font-size: 24px; }
 #mrwl-gate h2 { margin: 4px 0 10px; font-size: 20px; }
@@ -409,7 +412,10 @@
     </section>
 
     <section class="mrwl-step" id="mrwl-step-subj" hidden>
-      <h2 data-i18n="subjTitle">اختر المواد</h2>
+      <div class="mrwl-subject-heading">
+        <h2 data-i18n="subjTitle">اختر المواد</h2>
+        <button class="mrwl-subject-close" id="mrwl-subj-close" type="button" aria-label="إغلاق قائمة المواد">✕</button>
+      </div>
       <p class="mrwl-note" data-i18n="subjNote">اختر مادة واحدة أو أكثر، ثم اضغط «تحميل».</p>
 
       <div class="mrwl-group">
@@ -546,6 +552,11 @@
       if (el) el.hidden = ids[i] !== name;
     }
   }
+
+  var subjectClose = $("mrwl-subj-close");
+  if (subjectClose) subjectClose.addEventListener("click", function () {
+    gate.style.display = "none";
+  });
 
   function boxes() { return gate.querySelectorAll('input[type="checkbox"]'); }
 
