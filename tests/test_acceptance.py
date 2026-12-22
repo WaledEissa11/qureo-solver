@@ -1265,6 +1265,28 @@ class TestPrivacy(TempDB):
         app_module.app.config["TESTING"] = True
         self.client = app_module.app.test_client()
 
+    def test_exposed_host_requires_auth_even_if_legacy_bypass_is_enabled(self):
+        import app as app_module
+        old_auth = app_module.BASIC_AUTH
+        old_bypass = app_module.ALLOW_TUNNEL_NO_AUTH
+        try:
+            app_module.BASIC_AUTH = ""
+            app_module.ALLOW_TUNNEL_NO_AUTH = True
+            with mock.patch.object(app_module, "_host_allowed", return_value=True):
+                resp = self.client.get("/api/settings", headers={"Host": "public.example"})
+            self.assertEqual(resp.status_code, 403)
+            self.assertIn("QUREO_BASIC_AUTH", resp.get_json().get("error", ""))
+        finally:
+            app_module.BASIC_AUTH = old_auth
+            app_module.ALLOW_TUNNEL_NO_AUTH = old_bypass
+        self.note(status=resp.status_code, legacy_bypass_ignored=True)
+
+    def test_start_script_never_enables_unauthenticated_network_access(self):
+        script = (BASE / "start.sh").read_text(encoding="utf-8")
+        self.assertNotIn("export QUREO_ALLOW_TUNNEL_NO_AUTH=1", script)
+        self.assertIn("Set QUREO_BASIC_AUTH", script)
+        self.note(unauthenticated_network_startup=False)
+
     def test_settings_endpoint_never_returns_keys(self):
         resp = self.client.get("/api/settings", headers=HOST_HEADERS)
         self.assertEqual(resp.status_code, 200)
