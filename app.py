@@ -74,6 +74,19 @@ def validate_research_payload(data):
     sub_questions = data.get("sub_questions", "")
     if sub_questions is not None and not isinstance(sub_questions, str):
         return "الأسئلة الفرعية لازم تكون نصًا"
+    text_fields = {
+        "subject": ("المادة", 100),
+        "output_language": ("لغة المخرجات", 50),
+        "mode": ("وضع التشغيل", 30),
+        "theme_color": ("لون التصميم", 100),
+        "practical_data": ("بيانات التطبيق العملي", 2000),
+    }
+    for key, (label, limit) in text_fields.items():
+        value = data.get(key)
+        if value is not None and not isinstance(value, str):
+            return f"{label} لازم يكون نصًا"
+        if isinstance(value, str) and len(value) > limit:
+            return f"{label} طويل جدًا — الحد {limit} حرف"
     title = data.get("title", "").strip()
     if not title:
         return "عنوان البحث مطلوب"
