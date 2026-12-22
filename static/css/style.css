@@ -64,3 +64,25 @@ textarea.field{resize:vertical;}
 #topicsList button{min-height:44px;padding-top:10px!important;padding-bottom:10px!important;font-size:13px!important;color:#e5e1ed!important;}
 #teamCount + span{color:#d1cbdc!important;font-size:12px!important;}
 button:focus-visible,summary:focus-visible{outline:2px solid #e9c46a;outline-offset:3px;}
+
+
+/* Accessible mobile controls and readable helper text */
+#topicsList button,
+#mrwl-subj-btn,
+.mrwl-so,
+.langbtn,
+.bnavbtn,
+.tabbtn {
+  min-height: 44px;
+}
+#topicsList button,
+#statsGrid .stat-card > div:nth-child(2) {
+  color: #e2e8f0;
+}
+button:focus-visible,
+a:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 3px;
+}
+@keyframes libSpin { to { transform: rotate(360deg); } }
