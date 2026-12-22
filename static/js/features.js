@@ -259,7 +259,8 @@
       var projs = (lib.projects || []);
       html += '<div style="font-weight:800;margin:6px 0">المكتبة الجاهزة</div>';
       if (!projs.length) {
-        html += '<div style="font-size:12px;color:#64748b;margin-bottom:8px">لا توجد مشاريع جاهزة — شغّل scripts/build_library.py</div>';
+        html += '<div style="font-size:13px;color:#cbd5e1;margin-bottom:4px">مفيش مشاريع جاهزة لسه</div>';
+        html += '<div style="font-size:11px;color:#94a3b8;margin-bottom:8px">هتلاقي هنا النسخ اللي بتتولد تلقائيًا</div>';
       } else {
         projs.forEach(function (pr) {
           html += '<div style="border:1px solid #334155;border-radius:10px;padding:8px;margin-bottom:6px">';
