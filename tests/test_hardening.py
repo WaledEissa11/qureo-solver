@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import app
@@ -64,6 +65,12 @@ class TestResearchPayloadHardening(unittest.TestCase):
             )
         self.assertEqual(response.status_code, 409)
         self.assertFalse(response.get_json()["success"])
+
+class TestFrontendEscaping(unittest.TestCase):
+    def test_display_name_is_escaped_before_html_insertion(self):
+        source = (Path(__file__).resolve().parents[1] / "static" / "js" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("esc(BYNAME)", source)
+
 
 class TestBrowserSecurityHeaders(unittest.TestCase):
     def test_security_headers_are_present(self):
