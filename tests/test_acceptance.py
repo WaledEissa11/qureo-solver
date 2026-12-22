@@ -475,7 +475,7 @@ class TestReferenceStatusClasses(TempDB):
 
         # Test-only exception: allow only the two ephemeral loopback ports
         # owned by these acceptance servers. Production source_check is untouched.
-        cls._production_url_guard = source_check._is_public_http_url
+        cls._production_url_guard = staticmethod(source_check._is_public_http_url)
         allowed_ports = {cls.port, cls.other.server_address[1]}
 
         def test_url_guard(url):
@@ -584,13 +584,48 @@ class TestReferenceStatusClasses(TempDB):
         self.note(destinations=3, blocked=3, follow_up_requests=0)
 
     def test_local_and_private_targets_are_rejected_by_production_guard(self):
-        guard = self._production_url_guard
-        for url in ("http://localhost/", "http://localhost.local/", 
-                    "http://192.168.1.10/", "http://10.0.0.7/",
-                    "http://127.0.0.1:1/"):
+        guard = source_check._is_public_http_url
+        targets = (
+            "http://localhost/",
+            "http://localhost.local/",
+            "http://192.168.1.10/",
+            "http://10.0.0.7/",
+            "http://172.16.0.5/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://127.0.0.1:1/",
+            "http://[::1]/",
+        )
+        for url in targets:
             with self.subTest(url=url):
                 self.assertFalse(guard(url), url)
-        self.note(targets=5, rejected=5)
+
+        with mock.patch.object(
+            source_check.socket, "getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                          ("10.12.0.9", 443))],
+        ):
+            self.assertFalse(guard("https://public-name.example.org/"))
+
+        self.note(targets=len(targets) + 1, rejected=len(targets) + 1)
+
+    def test_redirect_to_public_name_resolving_private_is_blocked(self):
+        destination = "https://redirect-private.example.org/secret"
+        response = mock.Mock(status_code=302, url=self.url("/start"),
+                             headers={"Location": destination})
+        with mock.patch.object(
+            source_check.socket, "getaddrinfo",
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                          ("192.168.4.20", 443))],
+        ), mock.patch.object(
+            source_check.requests, "get", return_value=response
+        ) as get:
+            result = source_check.check_one(
+                f"مرجع (2020). {self.url('/start')}", timeout=0.2
+            )
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(get.call_count, 1)
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+        self.note(destination=destination, blocked=True, follow_up_requests=0)
 
     def test_cross_host_redirect_is_not_flagged(self):
         self.skipTest("مش منفّذ: الوجهة النهائية بتتسجل في final_url بس، ومفيش علامة "
@@ -632,7 +667,7 @@ class TestCheckSourcesNetworkCost(TempDB):
         os.environ["BAHTHLAB_TEST_ALLOW_LOCAL"] = "1"
         cls.server = start_ref_server()
         cls.port = cls.server.server_address[1]
-        cls._production_url_guard = source_check._is_public_http_url
+        cls._production_url_guard = staticmethod(source_check._is_public_http_url)
 
         def test_url_guard(url):
             parsed = source_check.urlsplit(str(url))
