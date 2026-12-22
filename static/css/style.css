@@ -57,3 +57,19 @@ textarea.field{resize:vertical;}
 /* topics panel: full grid width on desktop, after the two main panels */
 #bhTopicsFinal{grid-column:1/-1;}
 @media(min-width:1024px){#bhTopicsFinal{order:3;}}
+
+
+/* Accessibility and mobile interaction polish */
+.stats-loading,.stats-error,.lib-loading{display:flex;align-items:center;justify-content:center;gap:12px;min-height:112px;padding:20px;border:1px solid rgba(255,255,255,.12);border-radius:16px;background:rgba(255,255,255,.035);color:#e5e7eb;font-size:14px;font-weight:700;text-align:center}
+.stats-error{color:#fecaca;border-color:rgba(248,113,113,.35)}
+#libOverlay #libBox{overscroll-behavior:contain}
+#libOverlay [data-lib-view],#libOverlay [data-lib-pdf],#libOverlay [data-lib-docx],#libOverlay [data-t-use],#libOverlay [data-t-pdf]{min-height:44px;padding:10px 12px!important}
+#mrwl-gate .mrwl-opt{min-height:48px;display:flex;align-items:center;padding:10px 12px;gap:12px}
+#mrwl-gate .mrwl-opt input{width:20px;height:20px;flex:0 0 20px}
+#topicsList button{min-height:44px;padding:10px 12px}
+.langbtn,.seg button,.tabbtn,.bnavbtn{min-height:44px}
+@media(max-width:767px){
+  #libOverlay{padding:0!important;align-items:stretch!important}
+  #libOverlay #libBox{width:100%;max-width:none;max-height:100dvh;height:100%;border-radius:0;padding:calc(14px + env(safe-area-inset-top)) 14px calc(18px + env(safe-area-inset-bottom));}
+}
+@media(prefers-reduced-motion:reduce){.spinner{animation:none;border-top-color:#fff}}

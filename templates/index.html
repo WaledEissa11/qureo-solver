@@ -83,11 +83,11 @@
     <textarea id="rTeam" class="field h-16 mb-1.5" placeholder="Walid, محمد, سارة, عمر, ليلى"></textarea>
     <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-3">
       <span id="teamCount" class="text-[11px] font-bold text-amber-400 whitespace-nowrap">0 / 5 طلاب</span>
-      <span class="text-[10px] text-gray-600 leading-snug">4-5 أسماء = الهيكل الرسمي الكامل</span>
+      <span class="text-xs text-gray-300 leading-relaxed font-semibold">أدخل من 4 إلى 5 أسماء لاستكمال بيانات الفريق.</span>
     </div>
     <label class="block text-[13px] font-bold mb-1">نتائج التطبيق العملي (اختياري)</label>
     <textarea id="rPractical" class="field h-20 mb-1.5" placeholder="اكتب أرقامك الحقيقية هنا — مثال: العينة 40 طالب، 26 وافقوا (65%)، 10 رفضوا (25%)، 4 محايدين (10%)"></textarea>
-    <p class="text-[10.5px] text-gray-500 mb-3">لو كتبت أرقامك، التطبيق يكتب التحليل والنتيجة حوالينها. لو سيبتها فاضية، الجدول يفضل فاضي تملأه بعد ما تنفّذ.</p>
+    <p class="text-xs text-gray-300 leading-relaxed mb-3">لو كتبت أرقامك، التطبيق يكتب التحليل والنتيجة حولها. لو سيبتها فاضية، الجدول يفضل فاضي لحد ما تنفّذ التطبيق العملي.</p>
     <label class="block text-[13px] font-bold mb-1">لغة المخرجات</label>
     <div class="flex gap-1.5 mb-4">
       <button onclick="setLang('العربية',this)" class="langbtn on">العربية</button>
@@ -167,10 +167,12 @@
         </button>
       </div>
 
-      <div class="flex justify-between items-center mt-3">
-        <span class="text-[10.5px] text-gray-500">الملفات جاهزة على السيرفر — التحميل مباشر</span>
-        <button onclick="dlPPT()" class="btn btn-ghost px-3 py-1.5 rounded-lg text-[11px] font-bold text-orange-300 border-orange-500/30 hover:border-orange-400">+ PowerPoint</button>
-        <button onclick="dlJSON()" class="btn btn-ghost px-3 py-1.5 rounded-lg text-[11px] font-bold text-emerald-300 border-emerald-500/30 hover:border-emerald-400">+ JSON</button>
+      <div class="flex flex-wrap justify-between items-center gap-2 mt-3">
+        <span class="text-xs text-gray-400">الملفات جاهزة على السيرفر — التحميل مباشر</span>
+        <div class="flex flex-wrap gap-2">
+          <button onclick="dlPPT()" class="btn btn-ghost min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold text-orange-300 border-orange-500/30 hover:border-orange-400">تحميل PowerPoint</button>
+          <button onclick="dlJSON()" class="btn btn-ghost min-h-[44px] px-4 py-2 rounded-lg text-xs font-bold text-emerald-300 border-emerald-500/30 hover:border-emerald-400">تحميل JSON</button>
+        </div>
       </div>
     </div>
   </div>
@@ -182,10 +184,7 @@
       <div id="rMeta" class="text-[11.5px] text-gray-400 break-words"></div>
     </div>
     <div class="flex gap-2 shrink-0 flex-wrap">
-      <button onclick="dlPDF()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-red-300">PDF</button>
-      <button onclick="dlDocx()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-blue-300">Word (docx)</button>
-      <button onclick="dlPPT()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-orange-300">PowerPoint</button>
-      <button onclick="copyResearch()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-emerald-300">نسخ البحث</button>
+      <button onclick="copyResearch()" class="btn btn-ghost min-h-[44px] px-4 py-2 rounded-xl text-sm font-bold text-emerald-300">نسخ البحث</button>
     </div>
   </div>
   <div class="bg-[#0b0713] border border-white/5 rounded-2xl p-3"><div id="printArea"></div></div>
@@ -210,7 +209,7 @@
 </section>
 <section id="v-stats" class="hidden">
 <h2 class="text-xl font-extrabold gold mb-4">إحصائيات حقيقية</h2>
-<div id="statsGrid" class="grid grid-cols-2 md:grid-cols-3 gap-3"></div>
+<div id="statsGrid" class="grid grid-cols-2 md:grid-cols-3 gap-3" aria-live="polite" aria-busy="false"><div class="stats-loading col-span-full" role="status"><span class="spinner" aria-hidden="true"></span><span>جاري تحميل الإحصائيات…</span></div></div>
 </section>
 <section id="v-settings" class="hidden">
 <h2 class="text-xl font-extrabold gold mb-4">الإعدادات</h2>
@@ -328,6 +327,9 @@
   100% { background-position: 300% 50%; }
 }
 
+#mrwl-gate .mrwl-subject-heading{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#mrwl-gate .mrwl-subject-heading h2{margin:4px 0 10px}
+#mrwl-gate .mrwl-subject-close{flex:0 0 44px;width:44px;height:44px;border:1px solid #6650a4;border-radius:12px;background:#21163d;color:#f4ecff;font-size:20px;cursor:pointer}
 #mrwl-gate .mrwl-step { text-align: center; }
 #mrwl-gate h1 { margin: 4px 0 6px; font-size: 24px; }
 #mrwl-gate h2 { margin: 4px 0 10px; font-size: 20px; }
@@ -410,7 +412,10 @@
     </section>
 
     <section class="mrwl-step" id="mrwl-step-subj" hidden>
-      <h2 data-i18n="subjTitle">اختر المواد</h2>
+      <div class="mrwl-subject-heading">
+        <h2 data-i18n="subjTitle">اختر المواد</h2>
+        <button class="mrwl-subject-close" id="mrwl-subj-close" type="button" aria-label="إغلاق قائمة المواد">✕</button>
+      </div>
       <p class="mrwl-note" data-i18n="subjNote">اختر مادة واحدة أو أكثر، ثم اضغط «تحميل».</p>
 
       <div class="mrwl-group">
@@ -547,6 +552,11 @@
       if (el) el.hidden = ids[i] !== name;
     }
   }
+
+  var subjectClose = $("mrwl-subj-close");
+  if (subjectClose) subjectClose.addEventListener("click", function () {
+    gate.style.display = "none";
+  });
 
   function boxes() { return gate.querySelectorAll('input[type="checkbox"]'); }
 
