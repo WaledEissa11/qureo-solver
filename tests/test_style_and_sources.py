@@ -56,11 +56,6 @@ class FakeResponse:
 
 
 class TestSourceCheck(unittest.TestCase):
-    def setUp(self):
-        patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
     def test_extracts_doi_and_url(self):
         self.assertEqual(source_check.extract_locator("x doi:10.1038/nature12373 y"), ("doi", "10.1038/nature12373"))
         self.assertEqual(source_check.extract_locator("see https://example.org/a."), ("url", "https://example.org/a"))
@@ -70,7 +65,8 @@ class TestSourceCheck(unittest.TestCase):
         def fake_get(url, **kw):
             return FakeResponse(200 if "good" in url else 404, url)
 
-        with mock.patch.object(source_check.requests, "get", side_effect=fake_get):
+        with mock.patch.object(source_check, "_is_public_http_url", return_value=True), \
+             mock.patch.object(source_check.requests, "get", side_effect=fake_get):
             res = source_check.check_references([
                 "A (2020). Good source. https://good.example.org/x",
                 "B (2021). Dead source. https://dead.example.org/y",
@@ -85,7 +81,8 @@ class TestSourceCheck(unittest.TestCase):
         def boom(url, **kw):
             raise source_check.requests.ConnectionError("no route")
 
-        with mock.patch.object(source_check.requests, "get", side_effect=boom):
+        with mock.patch.object(source_check, "_is_public_http_url", return_value=True), \
+             mock.patch.object(source_check.requests, "get", side_effect=boom):
             res = source_check.check_references(["A (2020). X. https://a.example.org"])
         self.assertEqual(res["mode"], "offline")
         self.assertEqual(len(res["errored"]), 1)
@@ -95,7 +92,8 @@ class TestSourceCheck(unittest.TestCase):
         def fake_get(url, **kw):
             return FakeResponse(403 if "blocked" in url else 200, url)
 
-        with mock.patch.object(source_check.requests, "get", side_effect=fake_get):
+        with mock.patch.object(source_check, "_is_public_http_url", return_value=True), \
+             mock.patch.object(source_check.requests, "get", side_effect=fake_get):
             res = source_check.check_references(["A (2020). X. https://blocked.example.org/a"])
         self.assertEqual(len(res["blocked"]), 1)
         self.assertEqual(len(res["dropped"]), 0)
