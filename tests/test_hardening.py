@@ -54,6 +54,12 @@ class TestResearchPayloadHardening(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertFalse(response.get_json()["success"])
 
+class TestSecretRedaction(unittest.TestCase):
+    def test_redacts_telegram_bot_token(self):
+        token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
+        self.assertNotIn(token, tm.redact("telegram error: " + token))
+
+
 class TestTunnelHostHardening(unittest.TestCase):
     def test_ngrok_domain_is_allowlisted(self):
         self.assertTrue(app._host_allowed("demo.ngrok-free.dev"))
