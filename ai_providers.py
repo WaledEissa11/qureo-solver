@@ -768,7 +768,7 @@ class GroqProvider(BaseProvider):
                     self._key_cooldown[key] = time.monotonic() + min(wait_s, 3600.0)
                 log_failure(self.name, self.model, 429, size, _resp_text(r),
                             {"kind": "rate_limited", "key_tail": key[-6:], "wait_s": wait_s,
-                             "headers": dict(getattr(r, "headers", {}) or {})})
+                             "headers": rate_headers(r)})
                 if self.pacer is not None:
                     # المزوّد طلب تهدئة: الفاصل لازم يكبر، وإلا هنفضل نضرب
                     # على نفس الباب بنفس السرعة لحد ما الحصة تخلص.
