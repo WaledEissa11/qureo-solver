@@ -184,10 +184,7 @@
       <div id="rMeta" class="text-[11.5px] text-gray-400 break-words"></div>
     </div>
     <div class="flex gap-2 shrink-0 flex-wrap">
-      <button onclick="dlPDF()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-red-300">PDF</button>
-      <button onclick="dlDocx()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-blue-300">Word (docx)</button>
-      <button onclick="dlPPT()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-orange-300">PowerPoint</button>
-      <button onclick="copyResearch()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-emerald-300">نسخ البحث</button>
+      <button onclick="copyResearch()" class="btn btn-ghost min-h-11 px-4 py-2.5 rounded-xl text-sm font-bold text-emerald-200 border border-emerald-500/30">نسخ البحث</button>
     </div>
   </div>
   <div class="bg-[#0b0713] border border-white/5 rounded-2xl p-3"><div id="printArea"></div></div>
@@ -689,12 +686,12 @@ function build(){
  var btn=document.createElement('button');
  btn.type='button';btn.id='mrwl-subj-btn';btn.textContent=sel.value;
  sel.parentNode.insertBefore(btn,sel);
- var sheet=document.createElement('div');sheet.id='mrwl-subj-sheet';
+ var sheet=document.createElement('div');sheet.id='mrwl-subj-sheet';sheet.setAttribute('role','dialog');sheet.setAttribute('aria-modal','true');sheet.setAttribute('aria-labelledby','mrwl-subj-title');
  var panel=document.createElement('div');panel.id='mrwl-subj-panel';
   var head=document.createElement('div');head.id='mrwl-subj-head';
-  var title=document.createElement('strong');title.textContent='اختر المادة';
+  var title=document.createElement('strong');title.id='mrwl-subj-title';title.textContent='اختر المادة';
   var close=document.createElement('button');close.type='button';close.id='mrwl-subj-close';close.setAttribute('aria-label','إغلاق قائمة المواد');close.textContent='×';
-  close.addEventListener('click',function(){sheet.classList.remove('on');});
+  var closeSheet=function(){sheet.classList.remove('on');};close.addEventListener('click',closeSheet);sheet.addEventListener('keydown',function(e){if(e.key==='Escape'){closeSheet();btn.focus();}});
   head.appendChild(title);head.appendChild(close);panel.appendChild(head);sheet.appendChild(panel);
  document.body.appendChild(sheet);
  function row(o){
@@ -719,8 +716,8 @@ function build(){
    } else if(node.tagName==='OPTION'){ row(node); }
   });
  }
- btn.addEventListener('click',function(){render();sheet.classList.add('on');});
- sheet.addEventListener('click',function(e){if(e.target===sheet)sheet.classList.remove('on');});
+ btn.addEventListener('click',function(){render();sheet.classList.add('on');close.focus();});
+ sheet.addEventListener('click',function(e){if(e.target===sheet){sheet.classList.remove('on');btn.focus();}});
  sel.addEventListener('change',function(){btn.textContent=sel.value;});
 }
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',build);else build();
