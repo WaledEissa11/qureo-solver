@@ -18,7 +18,6 @@ app.config["TEMPLATES_AUTO_RELOAD"] = True
 
 ALLOW_LAN = os.getenv("QUREO_ALLOW_LAN", "0") == "1"
 EXTRA_HOSTS = {h.strip().lower() for h in os.getenv("QUREO_EXTRA_HOSTS", "").split(",") if h.strip()}
-BASIC_AUTH = os.getenv("QUREO_BASIC_AUTH", "").strip()
 
 
 def _current_user():
@@ -29,7 +28,6 @@ def _current_user():
     except Exception:
         return ""
 # fail closed: a tunnelled host must have auth unless explicitly waived
-ALLOW_TUNNEL_NO_AUTH = os.getenv("QUREO_ALLOW_TUNNEL_NO_AUTH", "0") == "1"
 
 
 # ---- topics.json: parsed once, re-read only when the file changes ----
@@ -203,8 +201,6 @@ def guard():
             netloc = ""
         if netloc != (request.host or "").strip().lower():
             return jsonify({"error": "Origin not allowed"}), 403
-    _host_low = _hostname(request.host)
-    _is_local = _host_low in ("127.0.0.1", "localhost")
     if request.path.startswith('/api/research/topics') or request.path == '/health':
         return
 
