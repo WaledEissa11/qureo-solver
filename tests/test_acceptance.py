@@ -628,13 +628,34 @@ class TestCheckSourcesNetworkCost(TempDB):
 
     @classmethod
     def setUpClass(cls):
+        cls._old_test_flag = os.environ.get("BAHTHLAB_TEST_ALLOW_LOCAL")
+        os.environ["BAHTHLAB_TEST_ALLOW_LOCAL"] = "1"
         cls.server = start_ref_server()
         cls.port = cls.server.server_address[1]
+        cls._production_url_guard = source_check._is_public_http_url
+
+        def test_url_guard(url):
+            parsed = source_check.urlsplit(str(url))
+            if (os.environ.get("BAHTHLAB_TEST_ALLOW_LOCAL") == "1"
+                    and parsed.hostname == "127.0.0.1"
+                    and parsed.port == cls.port):
+                return True
+            return cls._production_url_guard(url)
+
+        cls._guard_patch = mock.patch.object(
+            source_check, "_is_public_http_url", side_effect=test_url_guard
+        )
+        cls._guard_patch.start()
 
     @classmethod
     def tearDownClass(cls):
+        cls._guard_patch.stop()
         cls.server.shutdown()
         cls.server.server_close()
+        if cls._old_test_flag is None:
+            os.environ.pop("BAHTHLAB_TEST_ALLOW_LOCAL", None)
+        else:
+            os.environ["BAHTHLAB_TEST_ALLOW_LOCAL"] = cls._old_test_flag
 
     def _run_with_counter(self, check_on):
         database.set_setting("check_sources", "1" if check_on else "0")
