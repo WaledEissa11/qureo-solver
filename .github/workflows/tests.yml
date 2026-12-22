@@ -5,6 +5,7 @@ on:
     branches:
       - master
       - "audit/**"
+      - "audit-*"
       - "security/**"
   pull_request:
     branches:
