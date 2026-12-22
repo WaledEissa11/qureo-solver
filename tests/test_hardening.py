@@ -24,6 +24,16 @@ class TestResearchPayloadHardening(unittest.TestCase):
             "title": "عنوان", "team": "A, B", "sub_questions": {"bad": True}
         }))
 
+    def test_rejects_non_string_subject(self):
+        self.assertIsNotNone(app.validate_research_payload({
+            "title": "عنوان", "team": "A, B", "subject": ["لغة عربية"]
+        }))
+
+    def test_rejects_oversized_practical_data(self):
+        self.assertIsNotNone(app.validate_research_payload({
+            "title": "عنوان", "team": "A, B", "practical_data": "x" * 2001
+        }))
+
     def test_research_route_rejects_json_array(self):
         client = app.app.test_client()
         with patch.object(app, "BASIC_AUTH", ""):
