@@ -112,7 +112,7 @@ class TestLocalKeySetupHardening(unittest.TestCase):
         )
 
     def test_rejects_shell_metacharacters_and_newlines(self):
-        for value in ("token123;id", "token123$(id)", "token123\\nEVIL=1", "token with spaces"):
+        for value in ("token123;id", "token123$(id)", "token123\nEVIL=1", "token with spaces"):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     setup_keys.validate_provider_key(value, "GROQ_API_KEY")
@@ -132,7 +132,7 @@ class TestLocalKeySetupHardening(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / ".env"
-            path.write_text("OPENROUTER_MODEL=custom/model:free\\nOTHER_SETTING=keep\\n", encoding="utf-8")
+            path.write_text("OPENROUTER_MODEL=custom/model:free\nOTHER_SETTING=keep\n", encoding="utf-8")
             setup_keys.write_keys(path, "gsk_1234567890", "sk-or-v1-1234567890")
             saved = path.read_text(encoding="utf-8")
             self.assertIn("OPENROUTER_MODEL=custom/model:free", saved)
