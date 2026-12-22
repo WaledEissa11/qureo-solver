@@ -14,10 +14,8 @@ if [ -z "${QUREO_BASIC_AUTH:-}" ] && [ -f "$HOME/.qureo_env" ]; then
   . "$HOME/.qureo_env"
   set +a
 fi
-if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
-  echo "ERROR: Set QUREO_BASIC_AUTH=username:strong-password in .env before sharing."
-  exit 1
-fi
+# مشاركة شخصية بدون شاشة كلمة مرور؛ الرابط متاح لمن يحصل عليه أثناء التشغيل.
+unset QUREO_BASIC_AUTH
 pkill -f "python3 app.py" 2>/dev/null || true
 pkill -f "python app.py" 2>/dev/null || true
 sleep 1
@@ -31,4 +29,4 @@ echo ""
 echo "LAN sharing enabled"
 echo "Local: http://127.0.0.1:${QUREO_PORT:-5000}"
 echo "Network: http://${IP:-<phone-ip>}:${QUREO_PORT:-5000}"
-echo "Authentication is required; do not share credentials in chat or logs."
+echo "No password is required. Share this link only with trusted friends."
