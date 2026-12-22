@@ -34,10 +34,9 @@ def write_keys(env_path, groq, openrouter):
         "AI_CHAIN_ORDER=gemini,groq,openrouter",
         f"GROQ_API_KEY={groq}",
         f"OPENROUTER_API_KEY={openrouter}",
-        "OPENROUTER_MODEL=google/gemini-2.0-flash-exp:free",
     ])
     env_path.parent.mkdir(parents=True, exist_ok=True)
-    env_path.write_text("\\n".join(lines) + "\\n", encoding="utf-8")
+    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     # .env may have existed with permissive default permissions.
     os.chmod(env_path, 0o600)
 
@@ -56,7 +55,7 @@ def main():
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
 
-    print("\\nتم حفظ الإعدادات بصلاحيات خاصة بمالك الملف فقط.")
+    print("\nتم حفظ الإعدادات بصلاحيات خاصة بمالك الملف فقط.")
     print("GROQ:", "مضبوط" if groq else "غير مستخدم")
     print("OpenRouter:", "مضبوط" if openrouter else "غير مستخدم")
 
