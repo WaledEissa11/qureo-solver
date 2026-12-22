@@ -13,7 +13,7 @@ class SubjectCatalogTests(unittest.TestCase):
         topics = json.loads((ROOT / "topics.json").read_text(encoding="utf-8"))
         html = (ROOT / "templates" / "index.html").read_text(encoding="utf-8")
         options = re.findall(
-            r'<option\\s+value="([^"]+)"\\s+data-en-name="([^"]+)"',
+            r'<option\s+value="([^"]+)"\s+data-en-name="([^"]+)"',
             html,
         )
         option_names = [name for name, _ in options]
