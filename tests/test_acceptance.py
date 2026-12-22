@@ -812,17 +812,19 @@ class TestInternetCut(TempDB):
         self.note(task=task_id, status=task["status"], error=(task["error"] or "")[:45], has_result=("result" in data))
 
     def test_network_cut_during_source_check_keeps_references(self):
-        # بورت مقفول = كل الطلبات بتفشل زي ما النت بيقطع
-        sock = socket.socket()
-        sock.bind(("127.0.0.1", 0))
-        dead_port = sock.getsockname()[1]
-        sock.close()
-        refs = [f"مرجع (2020). http://127.0.0.1:{dead_port}/x"]
-        res = source_check.check_references(refs, timeout=0.5)
+        # استخدم اسمًا عامًا مع فشل DNS صريح؛ لا تستخدم loopback لأن الجارد
+        # لازم يرفضه كعنوان محظور قبل محاولة الاتصال.
+        refs = ["مرجع (2020). https://network-cut.example.org/x"]
+        with mock.patch(
+            "source_check.socket.getaddrinfo",
+            side_effect=socket.gaierror("simulated network/DNS outage"),
+        ):
+            res = source_check.check_references(refs, timeout=0.5)
         self.assertEqual(res["mode"], "offline")
         self.assertEqual(len(res["errored"]), 1)
         self.assertEqual(len(res["dropped"]), 0, "انقطاع النت مش دليل إن المرجع ميت")
-        self.note(dead_port=dead_port, mode=res["mode"], errored=len(res["errored"]), dropped=len(res["dropped"]))
+        self.note(host="network-cut.example.org", mode=res["mode"],
+                  errored=len(res["errored"]), dropped=len(res["dropped"]))
 
 
 # --------------------------------------------------------------------------
@@ -1224,7 +1226,7 @@ class TestRealDatabaseUntouched(Case):
         out = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 0, out[-600:])
         self.assertIn("OK", proc.stderr)
-        self.assertIn("RAN=67", proc.stdout)
+        self.assertIn("RAN=68", proc.stdout)
         settings_seen = [ln for ln in proc.stdout.splitlines() if ln.startswith("SETTINGS=")]
         self.assertEqual(settings_seen, ["SETTINGS={}"], "التستات شافت إعدادات مش افتراضية")
         self.assertTrue(temp_exists, "القاعدة المؤقتة ما اتعملتش — التستات كتبت فين؟")
@@ -1243,7 +1245,7 @@ class TestRealDatabaseUntouched(Case):
                   db_hash_match=report["files_match"]["db"],
                   wal_hash_match=report["files_match"]["wal"],
                   shm_hash_match=report["files_match"]["shm"],
-                  old_suite_ran=67,
+                  old_suite_ran=68,
                   settings_seen="{}",
                   temp_db_initialised=True,
                   temp_db_rows={"tasks": temp_after["counts"].get("tasks"),
