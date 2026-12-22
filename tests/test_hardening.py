@@ -5,6 +5,7 @@ from unittest.mock import patch
 import app
 import ai_providers
 import task_manager as tm
+import setup_keys
 from ai_providers import QuotaExhausted
 from research_engine import ResearchEngine
 from config import PORT
@@ -101,6 +102,31 @@ class TestSecretRedaction(unittest.TestCase):
         token = "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi"
         self.assertNotIn(token, ai_providers.redact("bot error " + token))
 
+
+
+class TestLocalKeySetupHardening(unittest.TestCase):
+    def test_accepts_provider_token_characters(self):
+        self.assertEqual(
+            setup_keys.validate_provider_key("sk-or-v1-ABC_123.xyz", "OPENROUTER_API_KEY"),
+            "sk-or-v1-ABC_123.xyz",
+        )
+
+    def test_rejects_shell_metacharacters_and_newlines(self):
+        for value in ("token123;id", "token123$(id)", "token123\\nEVIL=1", "token with spaces"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    setup_keys.validate_provider_key(value, "GROQ_API_KEY")
+
+    def test_env_file_permissions_are_owner_only(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / ".env"
+            setup_keys.write_keys(path, "gsk_1234567890", "sk-or-v1-1234567890")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            saved = path.read_text(encoding="utf-8")
+            self.assertIn("GROQ_API_KEY=gsk_1234567890", saved)
+            self.assertIn("OPENROUTER_API_KEY=sk-or-v1-1234567890", saved)
 
 class TestTunnelHostHardening(unittest.TestCase):
     def test_ngrok_domain_is_allowlisted(self):
