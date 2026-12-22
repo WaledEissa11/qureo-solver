@@ -86,3 +86,14 @@ a:focus-visible,
   outline-offset: 3px;
 }
 @keyframes libSpin { to { transform: rotate(360deg); } }
+
+.mrwl-so {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-bottom: 1px solid rgba(47,111,208,.28);
+  background: transparent;
+  text-align: right;
+  font: inherit;
+}
+.mrwl-so:focus-visible { outline: 2px solid #7dd3fc; outline-offset: -2px; }
