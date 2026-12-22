@@ -2,10 +2,7 @@
   'use strict';
   if (window.__marwalGateV2) return;
   window.__marwalGateV2 = true;
-  var KEY_USERS = 'mrwl_users_v2';
   var KEY_CURRENT = 'mrwl_current_v2';
-  function getUsers() { try { return JSON.parse(localStorage.getItem(KEY_USERS) || '{}'); } catch (e) { return {}; } }
-  function setUsers(u) { try { localStorage.setItem(KEY_USERS, JSON.stringify(u)); } catch (e) {} }
   function getCurrent() { try { return localStorage.getItem(KEY_CURRENT) || ''; } catch (e) { return ''; } }
   function setCurrent(n) { try { localStorage.setItem(KEY_CURRENT, n); } catch (e) {} }
   function updateBY(name) {
@@ -78,7 +75,7 @@
   function showGate() {
     var gate = document.createElement('div');
     gate.id = 'marwal-gate';
-    gate.innerHTML = '<div class="mg-card"><div class="mg-brand">MARWAL</div><section id="mg-s1"><p class="mg-line">اضغط ستارت للدخول إلى موقعنا</p><button class="mg-btn" id="mg-start" type="button">ستارت</button></section><section id="mg-s2" hidden><h2>ادخل اسمك و كلمة مرور خاصة بك أنت</h2><p class="mg-note">هيظهروا في كل الأبحاث بتاعتك</p><div class="mg-field"><label for="mg-name">الاسم</label><input id="mg-name" type="text" autocomplete="off" /></div><div class="mg-field"><label for="mg-pass">كلمة المرور</label><input id="mg-pass" type="password" autocomplete="off" /></div><p class="mg-err" id="mg-err" hidden></p><button class="mg-btn" id="mg-save" type="button">متابعة</button></section></div>';
+    gate.innerHTML = '<div class="mg-card"><div class="mg-brand">MARWAL</div><section id="mg-s1"><p class="mg-line">اضغط ستارت للدخول إلى موقعنا</p><button class="mg-btn" id="mg-start" type="button">ستارت</button></section><section id="mg-s2" hidden><h2>اكتب اسم العرض</h2><p class="mg-note">الاسم للعرض داخل الواجهة فقط، وليس حسابًا أو وسيلة لحماية البيانات.</p><div class="mg-field"><label for="mg-name">الاسم</label><input id="mg-name" type="text" maxlength="60" autocomplete="nickname" /></div><p class="mg-err" id="mg-err" hidden></p><button class="mg-btn" id="mg-save" type="button">متابعة</button></section></div>';
     document.body.appendChild(gate);
 
     document.getElementById('mg-start').addEventListener('click', function () {
@@ -89,16 +86,9 @@
 
     document.getElementById('mg-save').addEventListener('click', function () {
       var name = document.getElementById('mg-name').value.trim();
-      var pass = document.getElementById('mg-pass').value;
       var err = document.getElementById('mg-err');
-      if (!name || !pass) { err.textContent = 'اكتب الاسم وكلمة المرور'; err.hidden = false; return; }
-      if (name.length < 2) { err.textContent = 'الاسم لازم يكون حرفين على الأقل'; err.hidden = false; return; }
-      var users = getUsers();
-      if (users[name] && users[name] !== pass) {
-        err.textContent = 'هذا الاسم مسجل بالفعل. اختر اسم آخر أو استخدم كلمة المرور الصحيحة';
-        err.hidden = false; return;
-      }
-      if (!users[name]) { users[name] = pass; setUsers(users); }
+      if (!name) { err.textContent = 'اكتب اسم العرض'; err.hidden = false; return; }
+      if (name.length < 2 || name.length > 60) { err.textContent = 'الاسم لازم يكون من حرفين إلى 60 حرفًا'; err.hidden = false; return; }
       setCurrent(name);
       updateBY(name);
       err.hidden = true;
@@ -117,6 +107,9 @@
       if (el && el.parentNode) el.parentNode.removeChild(el);
     });
     injectCSS();
+    ['mrwl_users_v2', 'mrwl_user_v2', 'mrwl_user_v1'].forEach(function (key) {
+      try { localStorage.removeItem(key); } catch (e) {}
+    }); // remove legacy plaintext password records
     var current = getCurrent();
     if (current) {
       updateBY(current);

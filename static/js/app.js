@@ -4,7 +4,7 @@
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const SM={created:['b-mute','جديد'],running:['b-run','قيد التنفيذ'],stopping:['b-warn','جاري الإيقاف'],stopped:['b-warn','متوقف'],completed:['b-done','مكتمل'],failed:['b-fail','فشل'],interrupted:['b-warn','منقطع']};
-let BYNAME=String(window.__BY||'').trim();window.__setBY=function(n){BYNAME=String(n||'').trim();window.__BY=BYNAME;};const badge=s=>{const m=SM[s]||['b-mute',s||'—'];return '<span class="badge '+m[0]+'">'+m[1]+'</span>'+(BYNAME?' <span style="font-size:10px;color:#94a3b8;font-weight:600">by: '+BYNAME+'</span>':'');};
+let BYNAME=String(window.__BY||'').trim();window.__setBY=function(n){BYNAME=String(n||'').trim();window.__BY=BYNAME;};const badge=s=>{const m=SM[s]||['b-mute',s||'—'];return '<span class="badge '+m[0]+'">'+esc(m[1])+'</span>'+(BYNAME?' <span style="font-size:10px;color:#94a3b8;font-weight:600">by: '+esc(BYNAME)+'</span>':'');};
 const isActive=s=>['created','running','stopping','interrupted'].includes(s);
 const relTime=iso=>{if(!iso)return '';const d=new Date(iso),df=Math.floor((Date.now()-d)/1000);if(df<60)return 'الآن';if(df<3600)return 'منذ '+Math.floor(df/60)+' د';if(df<86400)return 'منذ '+Math.floor(df/3600)+' س';return 'منذ '+Math.floor(df/86400)+' ي';};
 function toast(msg,type='info',ms=3500){const box=$('toasts');if(!box)return;const el=document.createElement('div');el.className='toast '+type;el.textContent=msg;box.appendChild(el);setTimeout(()=>{el.style.opacity='0';setTimeout(()=>el.remove(),300);},ms);}
@@ -123,8 +123,8 @@ setTab('research');setMode('express');loadDraft();updateTeamCount();loadTopics()
     }
 
     list.innerHTML = topics.map(function(t){
-      var safe = String(t).replace(/"/g, '&quot;');
-      return '<button type="button" data-topic="' + safe + '" style="text-align:right;width:100%;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#e7e3f0;font-size:12.5px;font-weight:600;cursor:pointer;">' + t + '</button>';
+      var safe = esc(t);
+      return '<button type="button" data-topic="' + safe + '" style="text-align:right;width:100%;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);color:#e7e3f0;font-size:12.5px;font-weight:600;cursor:pointer;">' + safe + '</button>';
     }).join('');
 
     list.querySelectorAll('button[data-topic]').forEach(function(btn){

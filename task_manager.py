@@ -29,6 +29,8 @@ _SECRET_PATTERNS = [
     (re.compile(r"AIza[0-9A-Za-z_\-]{20,}"), "***"),
     (re.compile(r"\b(?:sk|gsk)[-_][A-Za-z0-9_\-]{16,}"), "***"),
     (re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{12,}"), "Bearer ***"),
+    # Telegram bot tokens use the numeric-id:secret format.
+    (re.compile(r"\b\d{7,12}:[A-Za-z0-9_-]{30,}\b"), "***"),
 ]
 
 
@@ -47,7 +49,8 @@ def now():
 
 
 def create_task(initial_data=None):
-    task_id = uuid.uuid4().hex[:12]
+    # Full UUID entropy makes task references impractical to guess.
+    task_id = uuid.uuid4().hex
     ts = now()
     data = initial_data if initial_data else {}
     cp = json.dumps(data, ensure_ascii=False)

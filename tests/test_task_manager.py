@@ -111,6 +111,10 @@ class TestTaskManagerLifecycle(unittest.TestCase):
         self.assertTrue(any("إيقاف" in log["message"] for log in logs))
         self.assertTrue(any("انقطاع" in log["message"] for log in tm.get_task_logs(recovery_id)))
 
+    def test_task_ids_use_full_uuid_entropy(self):
+        task_id = tm.create_task()
+        self.assertRegex(task_id, r"^[0-9a-f]{32}$")
+
     def test_progress_bounds_rejected(self):
         task_id = tm.create_task()
         tm.update_task(task_id, status="running")

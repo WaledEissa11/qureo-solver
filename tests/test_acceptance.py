@@ -478,6 +478,10 @@ class TestReferenceStatusClasses(TempDB):
 
     def setUp(self):
         super().setUp()
+        # This class intentionally exercises a loopback-only HTTP test server.
+        safe_patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
+        safe_patcher.start()
+        self.addCleanup(safe_patcher.stop)
         database.set_setting("check_sources", "1")
 
     def url(self, path):
@@ -571,6 +575,13 @@ class TestReferenceStatusClasses(TempDB):
 
 class TestCheckSourcesNetworkCost(TempDB):
     """عداد طلبات شبكة حقيقي: الإعداد ON بيعمل طلبات، وOFF مبيعملش ولا طلب."""
+
+    def setUp(self):
+        super().setUp()
+        # The local HTTP server is part of this isolated acceptance test only.
+        safe_patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
+        safe_patcher.start()
+        self.addCleanup(safe_patcher.stop)
 
     @classmethod
     def setUpClass(cls):
@@ -676,6 +687,13 @@ class TestStyleGuardOnFinalText(TempDB):
 # 6) قطع الإنترنت أثناء التوليد
 # --------------------------------------------------------------------------
 class TestInternetCut(TempDB):
+    def setUp(self):
+        super().setUp()
+        # The offline-path test deliberately targets a closed loopback port.
+        safe_patcher = mock.patch.object(source_check, "_is_public_http_url", return_value=True)
+        safe_patcher.start()
+        self.addCleanup(safe_patcher.stop)
+
     def test_generation_raises_instead_of_faking_a_paper(self):
         stub = StubModel(fail_on="أنت مصمم مشروعات بحثية معتمد")
         with self.assertRaises(requests.exceptions.ConnectionError):
@@ -1114,7 +1132,11 @@ class TestRealDatabaseUntouched(Case):
         out = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 0, out[-600:])
         self.assertIn("OK", proc.stderr)
-        self.assertIn("RAN=67", proc.stdout)
+        expected_old_suite = sum(
+            unittest.TestLoader().loadTestsFromName(module).countTestCases()
+            for module in OLD_MODULES
+        )
+        self.assertIn(f"RAN={expected_old_suite}", proc.stdout)
         settings_seen = [ln for ln in proc.stdout.splitlines() if ln.startswith("SETTINGS=")]
         self.assertEqual(settings_seen, ["SETTINGS={}"], "التستات شافت إعدادات مش افتراضية")
         self.assertTrue(temp_exists, "القاعدة المؤقتة ما اتعملتش — التستات كتبت فين؟")
@@ -1133,7 +1155,7 @@ class TestRealDatabaseUntouched(Case):
                   db_hash_match=report["files_match"]["db"],
                   wal_hash_match=report["files_match"]["wal"],
                   shm_hash_match=report["files_match"]["shm"],
-                  old_suite_ran=67,
+                  old_suite_ran=expected_old_suite,
                   settings_seen="{}",
                   temp_db_initialised=True,
                   temp_db_rows={"tasks": temp_after["counts"].get("tasks"),

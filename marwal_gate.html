@@ -143,14 +143,10 @@
 
     <section class="mrwl-step" id="mrwl-step-reg" hidden>
       <h2 data-i18n="regTitle">سجّل بياناتك</h2>
-      <p class="mrwl-note" data-i18n="regNote">تُحفظ على جهازك وتُستخدم في كل زيارة.</p>
+      <p class="mrwl-note" data-i18n="regNote">اسم العرض يُحفظ على جهازك فقط، وليس حسابًا أو كلمة مرور.</p>
       <div class="mrwl-field">
         <label for="mrwl-name" data-i18n="nameLbl">الاسم</label>
         <input id="mrwl-name" type="text" autocomplete="name">
-      </div>
-      <div class="mrwl-field">
-        <label for="mrwl-pass" data-i18n="passLbl">كلمة المرور</label>
-        <input id="mrwl-pass" type="password" autocomplete="new-password">
       </div>
       <p class="mrwl-err" id="mrwl-reg-err" hidden data-i18n="regErr">اكتب الاسم وكلمة المرور.</p>
       <button class="mrwl-btn" id="mrwl-reg-save" type="button" data-i18n="cont">متابعة</button>
@@ -205,10 +201,9 @@
       welcome: "مرحباً بك في موقعنا",
       cont: "متابعة",
       regTitle: "سجّل بياناتك",
-      regNote: "تُحفظ على جهازك وتُستخدم في كل زيارة.",
+      regNote: "اسم العرض يُحفظ على جهازك فقط، وليس حسابًا أو كلمة مرور.",
       nameLbl: "الاسم",
-      passLbl: "كلمة المرور",
-      regErr: "اكتب الاسم وكلمة المرور.",
+      regErr: "اكتب اسم العرض.",
       subjTitle: "اختر المواد",
       subjNote: "اختر مادة واحدة أو أكثر، ثم اضغط «تحميل».",
       g1: "المواد الأساسية — لكل الطلاب",
@@ -236,10 +231,9 @@
       welcome: "Welcome to our site",
       cont: "Continue",
       regTitle: "Your details",
-      regNote: "Saved on your device and used on every visit.",
+      regNote: "Your display name is saved on this device; this is not an account or password.",
       nameLbl: "Name",
-      passLbl: "Password",
-      regErr: "Enter your name and password.",
+      regErr: "Enter a display name.",
       subjTitle: "Choose your subjects",
       subjNote: "Pick one or more subjects, then press Download.",
       g1: "Core subjects — for all students",
@@ -273,6 +267,10 @@
 
   var lang = localStorage.getItem(KEY_LANG) === "en" ? "en" : "ar";
   var user = loadJSON(KEY_USER, null);
+  if (user && user.name && Object.prototype.hasOwnProperty.call(user, "secret")) {
+    user = { name: user.name };
+    try { localStorage.setItem(KEY_USER, JSON.stringify(user)); } catch (e) {}
+  }
 
   function setLang(next) {
     lang = next;
@@ -319,13 +317,12 @@
 
   $("mrwl-reg-save").addEventListener("click", function () {
     var name = ($("mrwl-name").value || "").replace(/^\s+|\s+$/g, "");
-    var secret = $("mrwl-pass").value || "";
-    if (!name || !secret) {
+    if (!name) {
       $("mrwl-reg-err").hidden = false;
       return;
     }
     $("mrwl-reg-err").hidden = true;
-    user = { name: name, secret: secret };
+    user = { name: name };
     try { localStorage.setItem(KEY_USER, JSON.stringify(user)); } catch (e) {}
     showStep("subj");
   });
