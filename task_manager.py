@@ -49,7 +49,8 @@ def now():
 
 
 def create_task(initial_data=None):
-    task_id = uuid.uuid4().hex[:12]
+    # Full UUID entropy makes task references impractical to guess.
+    task_id = uuid.uuid4().hex
     ts = now()
     data = initial_data if initial_data else {}
     cp = json.dumps(data, ensure_ascii=False)
