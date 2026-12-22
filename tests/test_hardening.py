@@ -128,6 +128,16 @@ class TestLocalKeySetupHardening(unittest.TestCase):
             self.assertIn("GROQ_API_KEY=gsk_1234567890", saved)
             self.assertIn("OPENROUTER_API_KEY=sk-or-v1-1234567890", saved)
 
+    def test_preserves_custom_openrouter_model(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / ".env"
+            path.write_text("OPENROUTER_MODEL=custom/model:free\\nOTHER_SETTING=keep\\n", encoding="utf-8")
+            setup_keys.write_keys(path, "gsk_1234567890", "sk-or-v1-1234567890")
+            saved = path.read_text(encoding="utf-8")
+            self.assertIn("OPENROUTER_MODEL=custom/model:free", saved)
+            self.assertIn("OTHER_SETTING=keep", saved)
+
 class TestTunnelHostHardening(unittest.TestCase):
     def test_ngrok_domain_is_allowlisted(self):
         self.assertTrue(app._host_allowed("demo.ngrok-free.dev"))
