@@ -57,7 +57,13 @@ def _is_public_http_url(url):
                         type=socket.SOCK_STREAM,
                     )
                 ]
-            except (OSError, ValueError):
+            except OSError as exc:
+                # DNS failure is an availability error, not a security verdict.
+                # check_one converts this requests exception to status="error".
+                raise requests.ConnectionError(
+                    f"DNS resolution failed for {host}: {exc}"
+                ) from exc
+            except ValueError:
                 return False
         return bool(addresses) and all(ip.is_global for ip in addresses)
     except (TypeError, ValueError):
