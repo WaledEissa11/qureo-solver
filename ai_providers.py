@@ -276,12 +276,12 @@ def vendor_message(resp):
 
 
 _SECRET_PATTERNS = (
-    (re.compile(r'(?i)([?&](?:key|api_key|apikey|token|access_token|refresh_token|secret|password)=)[^&\\s\\"\\\']+'), r'\\1***'),
-    (re.compile(r'''(?i)([\\\"']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)[\\\"']?\\s*[:=]\\s*[\\\"']?)[^\\\"'\\s,}&]+'''), r'\\1***'),
-    (re.compile(r'(?i)(authorization\\s*:\\s*bearer\\s+|bearer\\s+)[A-Za-z0-9._~+/-]+=*'), r'\\1***'),
-    (re.compile(r'AIza[0-9A-Za-z_\\-]{20,}'), '***'),
-    (re.compile(r'\\b(?:sk|gsk)[-_][A-Za-z0-9_\\-]{16,}\\b'), '***'),
-    (re.compile(r'\\b\\d{7,12}:[A-Za-z0-9_-]{30,}\\b'), '***'),
+    (re.compile(r"(?i)([?&](?:key|api_key|apikey|token|access_token|refresh_token|secret|password)=)[^&\s\"']+"), r"\1***"),
+    (re.compile(r"""(?i)(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)["']?\s*[:=]\s*["']?)[^"'\s,}&]+"""), r"\1***"),
+    (re.compile(r"(?i)(authorization\s*:\s*bearer\s+|bearer\s+)[A-Za-z0-9._~+/-]+=*"), r"\1***"),
+    (re.compile(r"AIza[0-9A-Za-z_\-]{20,}"), "***"),
+    (re.compile(r"\b(?:sk|gsk)[-_][A-Za-z0-9_\-]{16,}\b"), "***"),
+    (re.compile(r"\b\d{7,12}:[A-Za-z0-9_-]{30,}\b"), "***"),
 )
 
 
