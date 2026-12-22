@@ -8,7 +8,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 DOI_RE = re.compile(r"10\.\d{4,9}/[-._;()/:A-Za-z0-9]+")
-URL_RE = re.compile(r"https?://[^\s\\"'<>]+", re.IGNORECASE)
+URL_RE = re.compile(r"""https?://[^\s"'<>]+""", re.IGNORECASE)
 YEAR_RE = re.compile(r"\((?:19|20)\d{2}[a-z]?\)")
 
 TIMEOUT = 6.0
