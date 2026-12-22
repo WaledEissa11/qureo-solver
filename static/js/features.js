@@ -243,14 +243,14 @@
     if (!overlay) {
       overlay = document.createElement('div');
       overlay.id = 'libOverlay';
-      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px';
-      overlay.innerHTML = '<div id="libBox" style="max-width:720px;width:100%;max-height:80vh;overflow:auto;background:#0b1220;border:1px solid #334155;border-radius:14px;padding:14px;color:#e2e8f0"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px"><b>📚 المكتبة والمهام المكتملة</b><button id="libClose" style="background:transparent;border:0;color:#94a3b8;font-size:18px;cursor:pointer">✕</button></div><div id="libBody">جاري التحميل…</div></div>';
+      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.76);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px';
+      overlay.innerHTML = '<section id="libBox" role="dialog" aria-modal="true" aria-labelledby="libTitle" style="max-width:720px;width:100%;max-height:min(88vh,760px);overflow:auto;background:#0b1220;border:1px solid #475569;border-radius:18px;padding:16px;color:#e2e8f0"><header style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px"><h2 id="libTitle" style="font-size:18px;font-weight:800;margin:0">📚 المكتبة والمهام المكتملة</h2><button id="libClose" type="button" aria-label="إغلاق المكتبة" style="flex:0 0 44px;min-width:44px;min-height:44px;background:#1e293b;border:1px solid #475569;border-radius:12px;color:#f8fafc;font-size:22px;cursor:pointer">✕</button></header><div id="libBody" aria-live="polite">جاري تحميل المكتبة…</div></section>';
       document.body.appendChild(overlay);
       document.getElementById('libClose').onclick = function () { overlay.remove(); };
       overlay.addEventListener('click', function (e) { if (e.target === overlay) overlay.remove(); });
     }
     var body = document.getElementById('libBody');
-    body.innerHTML = 'جاري التحميل…';
+    body.innerHTML = '<div class="lib-loading" role="status"><span class="spinner" aria-hidden="true"></span> جاري تحميل المكتبة والمهام…</div>';
     try {
       var results = await Promise.all([_origFetch('/api/library'), _origFetch('/api/tasks')]);
       var lib = await results[0].json();
@@ -259,7 +259,7 @@
       var projs = (lib.projects || []);
       html += '<div style="font-weight:800;margin:6px 0">المكتبة الجاهزة</div>';
       if (!projs.length) {
-        html += '<div style="font-size:12px;color:#64748b;margin-bottom:8px">لا توجد مشاريع جاهزة — شغّل scripts/build_library.py</div>';
+        html += '<div style="font-size:12px;color:#64748b;margin-bottom:8px">لا توجد مشاريع جاهزة في المكتبة حاليًا. ستظهر المشاريع هنا عند توفرها.</div>';
       } else {
         projs.forEach(function (pr) {
           html += '<div style="border:1px solid #334155;border-radius:10px;padding:8px;margin-bottom:6px">';
