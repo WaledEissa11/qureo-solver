@@ -107,7 +107,9 @@
       if (el && el.parentNode) el.parentNode.removeChild(el);
     });
     injectCSS();
-    try { localStorage.removeItem('mrwl_users_v2'); } catch (e) {} // remove legacy plaintext passwords
+    ['mrwl_users_v2', 'mrwl_user_v2', 'mrwl_user_v1'].forEach(function (key) {
+      try { localStorage.removeItem(key); } catch (e) {}
+    }); // remove legacy plaintext password records
     var current = getCurrent();
     if (current) {
       updateBY(current);
