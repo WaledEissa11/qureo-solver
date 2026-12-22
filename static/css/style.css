@@ -57,3 +57,10 @@ textarea.field{resize:vertical;}
 /* topics panel: full grid width on desktop, after the two main panels */
 #bhTopicsFinal{grid-column:1/-1;}
 @media(min-width:1024px){#bhTopicsFinal{order:3;}}
+
+
+/* Accessibility and mobile touch targets */
+.langbtn,.seg button,.tabbtn,.bnavbtn{min-height:44px;}
+#topicsList button{min-height:44px;padding-top:10px!important;padding-bottom:10px!important;font-size:13px!important;color:#e5e1ed!important;}
+#teamCount + span{color:#d1cbdc!important;font-size:12px!important;}
+button:focus-visible,summary:focus-visible{outline:2px solid #e9c46a;outline-offset:3px;}
