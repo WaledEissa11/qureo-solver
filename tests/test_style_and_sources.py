@@ -122,7 +122,7 @@ class TestSourceCheck(unittest.TestCase):
             return RedirectResponse(302, url, "http://127.0.0.1/admin")
 
         with mock.patch.object(source_check, "_is_public_http_url",
-                               side_effect=lambda url: "127.0.0.1" not in url), \\
+                               side_effect=lambda url: "127.0.0.1" not in url), \
              mock.patch.object(source_check.requests, "get", side_effect=fake_get) as get:
             result = source_check.check_one("A (2020). Reference. https://public.example.org/paper")
 
