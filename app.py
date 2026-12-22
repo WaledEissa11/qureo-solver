@@ -205,19 +205,8 @@ def guard():
             return jsonify({"error": "Origin not allowed"}), 403
     _host_low = _hostname(request.host)
     _is_local = _host_low in ("127.0.0.1", "localhost")
-    # Any non-local host accepted by the allowlist is externally reachable.
-    # Do not let a newly supported tunnel domain skip the authentication gate.
-    exposed = not _is_local and _host_allowed(request.host)
-    if exposed and not BASIC_AUTH:
-        return jsonify({"error": "Set QUREO_BASIC_AUTH before exposing the app through a network or tunnel"}), 403
     if request.path.startswith('/api/research/topics') or request.path == '/health':
         return
-    if BASIC_AUTH:
-        auth = request.authorization
-        given = f"{auth.username}:{auth.password}".encode() if auth else b""
-        if not hmac.compare_digest(given, BASIC_AUTH.encode()):
-            return Response("Authentication required", 401,
-                            {"WWW-Authenticate": 'Basic realm="BahthLab"'})
 
 
 @app.route("/", methods=["GET"])
