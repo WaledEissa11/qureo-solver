@@ -269,6 +269,10 @@
 
   var lang = localStorage.getItem(KEY_LANG) === "en" ? "en" : "ar";
   var user = loadJSON(KEY_USER, null);
+  if (user && user.name && Object.prototype.hasOwnProperty.call(user, "secret")) {
+    user = { name: user.name };
+    try { localStorage.setItem(KEY_USER, JSON.stringify(user)); } catch (e) {}
+  }
 
   function setLang(next) {
     lang = next;
