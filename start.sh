@@ -17,12 +17,10 @@ if [ -z "${QUREO_BASIC_AUTH:-}" ] && [ -f "$HOME/.qureo_env" ]; then
   set +a
 fi
 
-# هذا السكريبت يفعّل الوصول عبر الشبكة؛ لذلك المصادقة إلزامية.
-if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
-  echo "ERROR: Set QUREO_BASIC_AUTH=username:strong-password in .env before enabling LAN or tunnel access."
-  exit 1
-fi
-export QUREO_ALLOW_TUNNEL_NO_AUTH=0
+# للاستخدام الشخصي مع الأصدقاء: لا توجد شاشة كلمة مرور.
+# شارك الرابط مع أشخاص تثق بهم، وأوقف النفق والخادم بعد الانتهاء.
+unset QUREO_BASIC_AUTH
+export QUREO_ALLOW_TUNNEL_NO_AUTH=1
 
 ACTIVE=$(python3 -c 'import sqlite3; db=sqlite3.connect("data/qureo_v6.db"); print(db.execute("SELECT COUNT(*) FROM tasks WHERE status IN (?,?)", ("running", "stopping")).fetchone()[0])' 2>/dev/null || echo 0)
 if [ "$ACTIVE" -gt 0 ]; then
