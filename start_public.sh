@@ -14,10 +14,8 @@ if [ -z "${QUREO_BASIC_AUTH:-}" ] && [ -f "$HOME/.qureo_env" ]; then
   . "$HOME/.qureo_env"
   set +a
 fi
-if [ -z "${QUREO_BASIC_AUTH:-}" ]; then
-  echo "ERROR: Set QUREO_BASIC_AUTH=username:strong-password in .env before starting a public tunnel."
-  exit 1
-fi
+# مشاركة شخصية بدون شاشة كلمة مرور؛ الرابط متاح لمن يحصل عليه أثناء التشغيل.
+unset QUREO_BASIC_AUTH
 pkill -f "python3 app.py" 2>/dev/null || true
 pkill -f "python app.py" 2>/dev/null || true
 pkill -f cloudflared 2>/dev/null || true
