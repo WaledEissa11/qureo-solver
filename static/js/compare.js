@@ -23,7 +23,14 @@
     }
     var body=document.getElementById('cmpBody');body.innerHTML='جاري التحميل…';
     try{
-      var ids=[];try{ids=JSON.parse(localStorage.getItem('bahthlab_last_variants')||'[]');}catch(e){}
+      var ids=[];
+      try{
+        // مصدر واحد للدفعة الحالية: features.js بيسجّل ids اللي رجعت من
+        // /api/research (نفس اللي بتغذّي شاشة البحث)، وactiveId هو المهمة
+        // المعروضة دلوقتي على الشاشة.
+        if(window.__bhBatchIds&&window.__bhBatchIds.length)ids=window.__bhBatchIds.slice();
+        else if(typeof activeId!=='undefined'&&activeId)ids=[activeId];
+      }catch(e){ids=[];}
       if(!Array.isArray(ids)||!ids.length){
         var tr=await fetch('/api/tasks');var td=await tr.json();
         ids=(td.tasks||[]).filter(t=>t.status==='completed').slice(0,5).map(t=>t.id);

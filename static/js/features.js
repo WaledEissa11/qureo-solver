@@ -80,7 +80,11 @@
     try {
       if (/\/api\/research(\?|$)/.test(url) && resp && resp.ok) {
         resp.clone().json().then(function (d) {
-          if (d && Array.isArray(d.task_ids) && d.task_ids.length > 1) {
+          if (!d) return;
+          // الدفعة الحالية = اللي رجعت من نفس الطلب اللي بيغذّي شاشة البحث
+          if (Array.isArray(d.task_ids) && d.task_ids.length) window.__bhBatchIds = d.task_ids.slice();
+          else if (d.task_id) window.__bhBatchIds = [d.task_id];
+          if (Array.isArray(d.task_ids) && d.task_ids.length > 1) {
             startMultiPoll(d.task_ids);
           }
         }).catch(function(){});
@@ -199,8 +203,10 @@
   // 4) زر PDF قالب الوزارة للنتيجة الفردية
   var ministryBtnTaskId = null;
   function ensureMinistryBtn(tid) {
-    if (tid) ministryBtnTaskId = tid;
-    else if (!ministryBtnTaskId && typeof activeId !== 'undefined') ministryBtnTaskId = activeId;
+    // الزرار بيخدم المهمة اللي على الشاشة — كل نداء بيقرأ activeId الحالي،
+    // مش أول مهمة اتفتحت وخلاص.
+    var cur = tid || (typeof activeId !== 'undefined' ? activeId : null);
+    if (cur) ministryBtnTaskId = cur;
     if (document.getElementById('btnMinistryPdf')) return;
     var rWrap = document.getElementById('rWrap');
     if (!rWrap) return;
@@ -209,13 +215,32 @@
     b.textContent = '📄 PDF قالب الوزارة';
     b.style.cssText = 'margin:8px 0;padding:6px 12px;border-radius:10px;border:1px solid #f59e0b;background:#1c1917;color:#fcd34d;font-size:12px;cursor:pointer';
     b.onclick = async function () {
-      var id = ministryBtnTaskId || (typeof activeId !== 'undefined' ? activeId : null);
+      var id = (typeof activeId !== 'undefined' && activeId) ? activeId : ministryBtnTaskId;
       if (!id) { toast2('لا توجد مهمة محددة', 'err'); return; }
       try { await blobDownload('/api/tasks/' + id + '/pdf?template=ministry', 'research_ministry_' + id + '.pdf'); }
       catch (e) { toast2('تعذر تجهيز PDF الوزاري', 'err'); }
     };
     rWrap.insertBefore(b, rWrap.firstChild);
   }
+
+  // كل renderResearch بيرسم بحث جديد على الشاشة، فمعرّف المهمة لازم يتزامن
+  // معاه في نفس اللحظة.
+  function syncMinistryTaskId() {
+    if (typeof activeId !== 'undefined' && activeId) ministryBtnTaskId = activeId;
+    ensureMinistryBtn();
+  }
+
+  (function hookRenderResearch() {
+    var orig = (typeof window.renderResearch === 'function') ? window.renderResearch : null;
+    if (!orig || orig.__bhMinistrySync) return;
+    var wrapped = function () {
+      var out = orig.apply(this, arguments);
+      try { syncMinistryTaskId(); } catch (e) {}
+      return out;
+    };
+    wrapped.__bhMinistrySync = true;
+    window.renderResearch = wrapped;
+  })();
 
   function observeResults() {
     var rWrap = document.getElementById('rWrap');
