@@ -26,12 +26,11 @@ class TestResearchPayloadHardening(unittest.TestCase):
 
     def test_research_route_rejects_json_array(self):
         client = app.app.test_client()
-        with patch.object(app, "BASIC_AUTH", ""):
-            response = client.post(
-                "/api/research",
-                json=[],
-                headers={"Host": f"localhost:{PORT}"},
-            )
+        response = client.post(
+            "/api/research",
+            json=[],
+            headers={"Host": f"localhost:{PORT}"},
+        )
         self.assertEqual(response.status_code, 400)
 
 
@@ -43,8 +42,7 @@ class TestResearchPayloadHardening(unittest.TestCase):
             "sub_questions": "",
             "variants": 2,
         }
-        with patch.object(app, "BASIC_AUTH", ""), \
-             patch.object(app.tm, "start_research_tasks",
+        with patch.object(app.tm, "start_research_tasks",
                           side_effect=RuntimeError("capacity reached")):
             response = client.post(
                 "/api/research",
@@ -54,6 +52,8 @@ class TestResearchPayloadHardening(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertFalse(response.get_json()["success"])
 
+
+
 class TestTunnelHostHardening(unittest.TestCase):
     def test_ngrok_domain_is_allowlisted(self):
         self.assertTrue(app._host_allowed("demo.ngrok-free.dev"))
@@ -61,13 +61,13 @@ class TestTunnelHostHardening(unittest.TestCase):
     def test_ngrok_lookalike_is_rejected(self):
         self.assertFalse(app._host_allowed("demo.ngrok-free.dev.attacker.example"))
 
-    def test_ngrok_without_auth_is_rejected(self):
+    def test_ngrok_host_is_accepted_without_external_password(self):
         client = app.app.test_client()
-        with patch.object(app, "BASIC_AUTH", ""), \
-             patch.object(app, "ALLOW_TUNNEL_NO_AUTH", False), \
-             patch.object(app, "EXTRA_HOSTS", set()):
+        with patch.object(app, "EXTRA_HOSTS", set()):
             response = client.get("/health", headers={"Host": "demo.ngrok-free.dev"})
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json(), {"status": "ok"})
+
 
 
 class TestTaskCapacityHardening(unittest.TestCase):
