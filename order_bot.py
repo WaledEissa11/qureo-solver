@@ -131,7 +131,7 @@ MSG_BOT_NETWORK = (
     "مش قادر أوصل لتيليجرام دلوقتي ({reason}). بحاول تاني كل 5 ثواني."
 )
 
-START_COMMANDS = ("/طلب", "/order")
+START_COMMANDS = ("/طلب", "/order", "/start")
 CANCEL_COMMANDS = ("/الغاء", "/cancel")
 
 # خطوات الطلب بقت في SERVICES: لكل خدمة خطواتها بالترتيب.
@@ -480,7 +480,11 @@ def reply_for(txt, chat=None, username="", full_name=""):
     low = t.lower()
 
     if low in START_COMMANDS:
-        # الترحيب الأول، والخدمة بتتحدد لما يدوس على الزر
+        # /start هو أول حاجة أي حد جديد بيدوسها، فلازم يشوف الترحيب والزراير
+        # زي /طلب بالحرف. لو فيه طلب شغال مش بنمسحه في السكات: بنرجّع التوجيه
+        # وبنسيبه زي ما هو، والطالب يكمل أو يلغي بنفسه.
+        if chat is not None and _order_get(chat) is not None:
+            return MSG_HINT
         _order_reset(chat)
         return welcome_text(full_name, username)
 

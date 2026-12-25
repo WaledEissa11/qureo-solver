@@ -519,6 +519,30 @@ class TestServicesAndButtons(unittest.TestCase):
         self.assertEqual(text, order_bot.welcome_text("سارة"))
         self.assertEqual(buttons, order_bot.welcome_buttons())
 
+    def test_start_shows_the_welcome_and_both_buttons(self):
+        with _env():
+            for cmd in ("/start", "/طلب", "/order"):
+                with self.subTest(cmd=cmd):
+                    order_bot._ORDERS.clear()
+                    out = order_bot.reply_for(cmd, chat=61, full_name="سارة أحمد")
+                    self.assertEqual(out, order_bot.welcome_text("سارة أحمد"), cmd)
+                    self.assertEqual(order_bot.buttons_for(cmd), order_bot.welcome_buttons(), cmd)
+
+    def test_start_never_wipes_an_order_in_progress(self):
+        with _env():
+            order_bot._order_start(62, "group")
+            order_bot.reply_for("منى", chat=62)
+            before = dict(order_bot._order_get(62)["data"])
+            self.assertEqual(order_bot.reply_for("/start", chat=62), order_bot.MSG_HINT)
+            st = order_bot._order_get(62)
+            self.assertIsNotNone(st, "الحالة لازم تفضل زي ما هي")
+            self.assertEqual(st["step"], "phone")
+            self.assertEqual(st["data"], before)
+
+    def test_unrelated_text_still_gets_the_hint(self):
+        with _env():
+            self.assertEqual(order_bot.reply_for("السلام عليكم", chat=63), order_bot.MSG_HINT)
+
     def test_each_button_starts_its_own_flow(self):
         cases = (("single", "60", "بحث فردي (طالب واحد)"),
                  ("group", "300", "بحث جماعي (من 2 إلى 5 طلاب)"))
@@ -652,7 +676,7 @@ class TestOrderBotLeaksNothing(unittest.TestCase):
 
     def test_admin_commands_get_only_the_order_hint(self):
         with _env():
-            for cmd in ("/site", "/stats", "/start", "/help", "/count", "/الموقع"):
+            for cmd in ("/site", "/stats", "/help", "/count", "/الموقع"):
                 out = order_bot.reply_for(cmd, chat=42)
                 self.assertEqual(out, order_bot.MSG_HINT, cmd)
                 self.assertNotIn("http", out)
