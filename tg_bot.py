@@ -2,6 +2,10 @@
 """MARWAL Telegram bot — بيرد على /start و/help و/site.
 الإعدادات من ~/.bahthlab.env (QUREO_TG_TOKEN / QUREO_TG_CHAT)،
 ومعاه توافق مع الملف القديم .tg_notify.
+
+الشاتات المسموح لها: QUREO_TG_CHAT (شات صاحب الموقع) + أي شات في
+QUREO_TG_ALLOWED_CHATS. أي شات تاني البوت بيتجاهله — الردود فيها لينك
+الموقع والإحصائيات.
 """
 import json
 import os
@@ -42,6 +46,35 @@ def _cfg():
         except Exception:
             pass
     return token, chat
+
+
+def _allowed_chats():
+    """الشاتات المسموح لها تكلم البوت.
+
+    QUREO_TG_ALLOWED_CHATS (قايمة مفصولة بفواصل) + QUREO_TG_CHAT، وده نفس
+    الشات اللي tg_notify بيبعت عليه إشعارات المهام — يعني شات صاحب الموقع
+    بيفضل شغال من غير أي إعداد جديد. لو مفيش ولا واحد، البوت مبيردش على
+    حد: الردود فيها لينك الموقع والإحصائيات.
+    """
+    env = _read_env()
+    raw = (os.getenv("QUREO_TG_ALLOWED_CHATS", "").strip()
+           or env.get("QUREO_TG_ALLOWED_CHATS", "").strip())
+    allowed = set()
+    for part in raw.replace(";", ",").replace(" ", ",").split(","):
+        p = part.strip()
+        if p:
+            allowed.add(p)
+    _token, chat = _cfg()
+    if chat:
+        allowed.add(str(chat).strip())
+    return allowed
+
+
+def _allowed(chat, allowed=None):
+    """هل الشات ده مسموح؟ (من غير allowed = يقرا الإعدادات)."""
+    if allowed is None:
+        allowed = _allowed_chats()
+    return str(chat) in allowed
 
 
 def _site_url():
@@ -159,6 +192,7 @@ def _loop():
     token, _ = _cfg()
     if not token:
         return
+    allowed = _allowed_chats()
     offset = 0
     while True:
         try:
@@ -172,6 +206,9 @@ def _loop():
                 chat = (msg.get("chat") or {}).get("id")
                 txt = (msg.get("text") or "").strip()
                 if not chat:
+                    continue
+                # البوت بيرد بلينك الموقع والإحصائيات، فمش أي حد ياخدهم.
+                if not _allowed(chat, allowed):
                     continue
                 try:
                     _send(token, chat, _reply_for(txt))
