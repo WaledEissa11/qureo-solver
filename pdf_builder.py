@@ -1,6 +1,7 @@
 """pdf_builder.py — text-based Arabic RTL PDF via fpdf2 + fallback + sanitization."""
 import re
 from pathlib import Path
+import code_guard
 import arabic_reshaper
 from bidi.algorithm import get_display
 from fpdf import FPDF
@@ -199,6 +200,15 @@ def build_pdf_bytes(data):
         for line in str(text or "").split("\n"):
             s = line.strip()
             if not s:
+                continue
+            if code_guard.is_fence(s):
+                continue  # علامة البلوك مش نص يتطبع في البحث
+            if code_guard.is_code_line(s):
+                # كود: شمال زي ما هو، من غير تشكيل ولا bidi — الـ bidi بيقلب
+                # ترتيب الرموز والمسافات والكود يطلع خرابة. والمسافات اللي
+                # في أول السطر (المسافة البادئة) بتفضل زي ما هي.
+                pdf.multi_cell(w=0, h=h, txt=line.rstrip(), align="L",
+                               new_x="LMARGIN", new_y="NEXT")
                 continue
             safe = _split_long_words(s)
             # التقسيم لسطور بيحصل على النص المنطقي (قبل البيدي)، وبعدين كل

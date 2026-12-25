@@ -1,6 +1,8 @@
 """content_guard.py — يكشف الميتا-نص: نص يتكلم عن نفسه بدل الموضوع."""
 import re
 
+import code_guard
+
 META_PATTERNS = [
     (r"يسعى\s+(?:هذا\s+)?البحث\s+إلى\s+تقديم", "search_describes"),
     (r"تهدف\s+هذه\s+(?:المقدمة|الدراسة|الخلاصة)\s+إلى", "intro_describes"),
@@ -100,6 +102,10 @@ def strip_fabricated_sentences(text):
     for line in str(text or "").splitlines():
         if not line.strip():
             out.append("")
+            continue
+        if code_guard.is_code_line(line):
+            # الكود مش جملة: مفيش تفكيك ولا حذف جوه سطر كود.
+            out.append(line)
             continue
         parts = [x for x in re.split(r"(?<=[.!؟])\s+", line) if x.strip()]
         kept = [x for x in parts if not find_fabricated_claims(x)]

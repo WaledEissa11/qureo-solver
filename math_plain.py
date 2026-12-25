@@ -14,6 +14,8 @@
 """
 import re
 
+import code_guard
+
 # أقواس المعادلة: $$...$$ أو $...$ أو \(...\) أو \[...\]
 _SPAN_RE = re.compile(
     r"\$\$(.+?)\$\$|\$(.+?)\$|\\\((.+?)\\\)|\\\[(.+?)\\\]", re.S)
@@ -103,6 +105,16 @@ def plain_math(text):
     """
     if not isinstance(text, str) or not text:
         return text, 0
+    if code_guard.has_code(text):
+        # الكود بيتحوّل زيه زي النص؟ لأ: الـ\ والرموز جزء من الكود.
+        total = [0]
+
+        def _prose(chunk):
+            out, n = plain_math(chunk)
+            total[0] += n
+            return out
+
+        return code_guard.map_prose(text, _prose), total[0]
     if not _SPAN_RE.search(text) and "\\" not in text:
         return text, 0
     changes = [0]
