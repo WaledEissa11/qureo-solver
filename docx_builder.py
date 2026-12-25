@@ -127,10 +127,16 @@ def build_docx_bytes(data):
     paras.append(_para(_t("المراجع والمصادر", "References"), size=32, bold=True, color="0F5257"))
     _flags = data.get("reference_flags") or []
     if _flags:
+        _rc = data.get("reference_check") or {}
         _v = sum(1 for f in _flags if f == "verified")
-        paras.append(_para(_t(f"روابط المصادر اللي اتفتحت آليًا: {_v} من {len(_flags)} — الباقي افتحه بنفسك قبل التسليم",
-                              f"Source links checked automatically: {_v} of {len(_flags)} — open the rest yourself before submitting"),
-                           size=20, color="64748B"))
+        _total = max(int(_rc.get("candidates") or 0), _v, len(_flags))
+        _note_ar = (f"روابط المصادر اللي اتفتحت آليًا: {_v} من {_total} — كل مرجع اتفتح واتطابق عنوانه"
+                    if _v >= _total else
+                    f"روابط المصادر اللي اتفتحت آليًا: {_v} من {_total} — الباقي افتحه بنفسك قبل التسليم")
+        _note_en = (f"Source links checked automatically: {_v} of {_total} — every listed reference was opened and its title matched"
+                    if _v >= _total else
+                    f"Source links checked automatically: {_v} of {_total} — open the rest yourself before submitting")
+        paras.append(_para(_t(_note_ar, _note_en), size=20, color="64748B"))
     for i, ref in enumerate(data.get("references") or [], 1):
         _mark = _t("  (محتاج مراجعة)", "  (needs review)") if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
         paras.append(_para(f"{i}. {ref}{_mark}", size=22))
