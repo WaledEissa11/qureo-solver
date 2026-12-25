@@ -70,10 +70,10 @@ _STEPS = ("name", "phone", "students", "subject")
 # ---------------------------------------------------------------- الإعدادات
 
 
-def _read_env():
+def _read_env(path=None):
     out = {}
     try:
-        with open(ENV_PATH, encoding="utf-8") as f:
+        with open(path or ENV_PATH, encoding="utf-8") as f:
             for line in f:
                 line = line.strip()
                 if not line or line.startswith("#") or "=" not in line:
@@ -83,6 +83,21 @@ def _read_env():
     except Exception:
         pass
     return out
+
+
+def load_env_file(path=None):
+    """بيحمّل ملف الإعدادات (~/.bahthlab.env) في os.environ عند التشغيل.
+
+    كده `python3 order_bot.py` بيشتغل من غير ما تعمل source للملف الأول.
+    المفاتيح اللي موجودة في البيئة بتفضل زي ما هي (الشل هو الأول)، ومفيش أي
+    قيمة بتتطبع. بيرجّع عدد المفاتيح اللي اتضافت.
+    """
+    added = 0
+    for key, value in _read_env(path).items():
+        if key and key not in os.environ:
+            os.environ[key] = value
+            added += 1
+    return added
 
 
 def _cfg():
@@ -302,6 +317,7 @@ def _loop():
 
 
 def start():
+    load_env_file()
     token, _ = _cfg()
     if not token:
         return
@@ -309,7 +325,11 @@ def start():
 
 
 if __name__ == "__main__":
-    start()
-    print("order_bot شغال. لو مفيش ORDER_BOT_TOKEN في الإعدادات مش هيبعت حاجة.")
+    load_env_file()
+    if not _cfg()[0]:
+        print("مفيش ORDER_BOT_TOKEN في ~/.bahthlab.env ولا في البيئة — البوت مش هيشتغل.")
+    else:
+        start()
+        print("order_bot شغال.")
     while True:
         time.sleep(3600)

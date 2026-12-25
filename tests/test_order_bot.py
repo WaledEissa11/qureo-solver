@@ -5,9 +5,12 @@
 ومن إنه مبيعرضش أي حاجة عن الموقع أو الإحصائيات.
 """
 
+import io
 import json
 import os
+import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 import order_bot
@@ -150,6 +153,44 @@ class TestOrderValidation(unittest.TestCase):
             self.assertIsNone(order_bot._order_get(3))
             self.assertNotIn("3", order_bot._ORDERS)
             self.assertEqual(order_bot.reply_for("أحمد", chat=3), order_bot.MSG_HINT)
+
+
+class TestEnvFileLoading(unittest.TestCase):
+    """البوت لازم يقرا ~/.bahthlab.env لوحده من غير source."""
+
+    def _env_file(self, body):
+        fd, path = tempfile.mkstemp(suffix=".env")
+        os.close(fd)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body)
+        self.addCleanup(os.unlink, path)
+        return path
+
+    def test_token_is_picked_up_from_the_env_file(self):
+        path = self._env_file("ORDER_BOT_TOKEN=from-file\nQUREO_TG_CHAT=999\n")
+        with mock.patch.dict(os.environ, {}, clear=True):
+            order_bot.load_env_file(path)
+            token, chat = order_bot._cfg()
+        self.assertEqual(token, "from-file")
+        self.assertEqual(chat, "999")
+
+    def test_shell_environment_wins(self):
+        path = self._env_file("ORDER_BOT_TOKEN=from-file\n")
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": "from-shell"}, clear=True):
+            order_bot.load_env_file(path)
+            self.assertEqual(os.environ["ORDER_BOT_TOKEN"], "from-shell")
+            self.assertEqual(order_bot._cfg()[0], "from-shell")
+
+    def test_values_are_never_printed(self):
+        path = self._env_file("ORDER_BOT_TOKEN=very-secret-token\n")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), redirect_stdout(buf):
+            order_bot.load_env_file(path)
+        self.assertNotIn("very-secret-token", buf.getvalue())
+
+    def test_missing_file_is_harmless(self):
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(order_bot.load_env_file("/tmp/does-not-exist.env"), 0)
 
 
 class TestOrderBotLeaksNothing(unittest.TestCase):
