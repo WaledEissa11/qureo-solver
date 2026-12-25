@@ -11,9 +11,15 @@
 
 التشغيل:
     python3 order_bot.py
+
+لو التوكن مش موجود أو مش شكله صح، البوت نفسه بيطلبه منك عند التشغيل،
+بيقراه من غير ما يظهر على الشاشة، وبيحفظه في ~/.bahthlab.env.
 """
+import getpass
 import json
 import os
+import re
+import sys
 import threading
 import time
 import urllib.request
@@ -60,6 +66,22 @@ MSG_CANCELLED = "اتلغى الطلب. لو حابب تبدأ من جديد ا�
 MSG_NOTHING_TO_CANCEL = "مفيش طلب شغال يتلغي. عايز تطلب؟ ابعت /طلب."
 MSG_HINT = "لطلب تنظيم بحث ابعت /طلب."
 
+# رسايل التوكن. البوت هو اللي بيطلب التوكن بنفسه عشان مفيش شل ولا quoting.
+MSG_TOKEN_ASK = (
+    "مفيش توكن صالح للبوت.\n"
+    "الصق توكن البوت من @BotFather هنا ودوس Enter "
+    "(اللي هتلصقه مش هيظهر على الشاشة):"
+)
+MSG_TOKEN_BAD = (
+    "شكل التوكن مش صح. المفروض يبقى بالشكل ده: 123456789:AAH... "
+    "(من @BotFather). جرّب تاني:"
+)
+MSG_TOKEN_SAVE_FAILED = (
+    "مش قادر أكتب التوكن في ~/.bahthlab.env. "
+    "اتأكد من صلاحيات الملف (أو من إن البيت عندك بيتكتب فيه) وجرّب تاني."
+)
+MSG_TOKEN_GAVE_UP = "مفيش توكن صالح، البوت مش هيشتغل."
+
 START_COMMANDS = ("/طلب", "/order")
 CANCEL_COMMANDS = ("/الغاء", "/cancel")
 
@@ -98,6 +120,92 @@ def load_env_file(path=None):
             os.environ[key] = value
             added += 1
     return added
+
+
+# شكل توكن تيليجرام: أرقام، نقطتين، وبعدهم حروف وأرقام ورموز _ و -.
+_TOKEN_RE = re.compile(r"^\d{5,15}:[A-Za-z0-9_-]{20,}$")
+
+
+def _valid_token(token):
+    """صح لو شكل التوكن زي توكن تيليجرام (أرقام:حروف). مش بيتحقق من صلاحيته."""
+    return bool(_TOKEN_RE.match(str(token or "").strip()))
+
+
+def _write_env_token(token, path=None):
+    """بيكتب التوكن في ~/.bahthlab.env.
+
+    بيستبدل سطر ORDER_BOT_TOKEN الموجود (سطر واحد بس، حتى لو مكرر)، ويسيب
+    كل سطر تاني زي ما هو، وبيعمل الملف لو مش موجود، وبيسيبه مقفول (600).
+    بيرجّع المسار اللي اتكتب فيه.
+    """
+    path = path or ENV_PATH
+    token = str(token or "").strip()
+    lines = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+
+    out = []
+    written = False
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            out.append(line)
+            continue
+        key = stripped.split("=", 1)[0].strip()
+        if key == "ORDER_BOT_TOKEN":
+            if not written:
+                out.append("ORDER_BOT_TOKEN=" + token)
+                written = True
+            continue  # أي سطر ORDER_BOT_TOKEN زيادة بيتشال
+        out.append(line)
+    if not written:
+        out.append("ORDER_BOT_TOKEN=" + token)
+
+    folder = os.path.dirname(os.path.abspath(path))
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    tmp = path + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    return path
+
+
+def ensure_token(path=None, tries=3):
+    """بيرجّع توكن صالح، ولو مفيش بيسأل المستخدم بنفسه ويحفظه.
+
+    السؤال بـ getpass عشان اللي بيتكتب ميظهرش على الشاشة. التوكن مبيتطبعش
+    ومبيتكتبش في أي حتة غير ملف الإعدادات. بيرجّع "" لو مفيش توكن صالح.
+    """
+    token = _cfg()[0]
+    if _valid_token(token):
+        os.environ.setdefault("ORDER_BOT_TOKEN", token)
+        return token
+
+    for attempt in range(max(1, int(tries))):
+        print(MSG_TOKEN_ASK if attempt == 0 else MSG_TOKEN_BAD)
+        try:
+            typed = getpass.getpass("")
+        except (EOFError, KeyboardInterrupt):
+            return ""
+        typed = str(typed or "").strip()
+        if not _valid_token(typed):
+            continue
+        try:
+            _write_env_token(typed, path)
+        except Exception:
+            print(MSG_TOKEN_SAVE_FAILED)
+            return ""
+        os.environ["ORDER_BOT_TOKEN"] = typed
+        return typed
+
+    print(MSG_TOKEN_GAVE_UP)
+    return ""
 
 
 def _cfg():
@@ -318,18 +426,17 @@ def _loop():
 
 def start():
     load_env_file()
-    token, _ = _cfg()
-    if not token:
-        return
+    if not ensure_token():
+        return False
     threading.Thread(target=_loop, daemon=True).start()
+    return True
 
 
 if __name__ == "__main__":
     load_env_file()
-    if not _cfg()[0]:
-        print("مفيش ORDER_BOT_TOKEN في ~/.bahthlab.env ولا في البيئة — البوت مش هيشتغل.")
-    else:
-        start()
-        print("order_bot شغال.")
+    if not ensure_token():
+        sys.exit(1)
+    start()
+    print("order_bot شغال.")
     while True:
         time.sleep(3600)
