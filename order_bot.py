@@ -29,6 +29,9 @@ import urllib.request
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENV_PATH = os.path.expanduser("~/.bahthlab.env")
+# حالات الطلبات بتتخزن في ملف صغير جنب البوت، عشان تفضل بعد أي إعادة تشغيل.
+ORDER_STATE_PATH = os.getenv(
+    "QUREO_ORDER_STATE_FILE", os.path.join(BASE, "order_state.json"))
 
 # الطلب بيقعد مستني 20 دقيقة، وبعدها بيتشال عشان طلب نصّه ميكملش يفضل معلّق.
 ORDER_TTL_SECONDS = 20 * 60
@@ -133,6 +136,7 @@ ADMIN_BUTTONS = (
 
 MSG_STUDENT_PAID = "تم تأكيد التحويل، بدأنا الشغل على بحثك."
 MSG_STUDENT_REJECTED = "إثبات التحويل مش واضح أو المبلغ ناقص، ابعت إثبات تاني."
+MSG_STUDENT_DELIVERED = "تم تسليم بحثك، بالتوفيق."
 MSG_OWNER_PAID = "✅ اتأكد التحويل — الطلب {id} بقى مدفوع."
 MSG_OWNER_REJECTED = "🚫 اترفض التحويل — الطلب {id} بقى مرفوض."
 MSG_OWNER_DELIVERED = "📦 اتسلم — الطلب {id} اتقفل."
@@ -455,6 +459,61 @@ def _new_order_id():
     return "ORD-%04d" % _ORDER_COUNTER[0]
 
 
+def load_order_states(path=None):
+    """بيقرا حالات الطلبات من الملف. ملف تالف أو مش مقروء مش بيوقف البوت."""
+    path = path or ORDER_STATE_PATH
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except FileNotFoundError:
+        return 0
+    except Exception as e:
+        print("مش قادر أقرا ملف حالات الطلبات (%s) — ببدأ بحالة فاضية."
+              % _safe_reason(e))
+        return 0
+    if not isinstance(raw, dict):
+        print("ملف حالات الطلبات مش بالشكل المتوقع — ببدأ بحالة فاضية.")
+        return 0
+    loaded = 0
+    highest = 0
+    for order_id, value in raw.items():
+        if not isinstance(value, dict):
+            continue
+        state = str(value.get("state") or "")
+        if state not in ORDER_STATES:
+            continue
+        _ORDER_STATES[str(order_id)] = {
+            "state": state,
+            "chat": str(value.get("chat") or ""),
+            "ts": float(value.get("ts") or 0),
+        }
+        loaded += 1
+        try:
+            highest = max(highest, int(str(order_id).split("-")[-1]))
+        except ValueError:
+            pass
+    if highest > _ORDER_COUNTER[0]:
+        _ORDER_COUNTER[0] = highest
+    return loaded
+
+
+def save_order_states(path=None):
+    """بيكتب الحالة في الملف (كتابة آمنة). فشل الكتابة مش بيوقف البوت."""
+    path = path or ORDER_STATE_PATH
+    try:
+        folder = os.path.dirname(os.path.abspath(path))
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(_ORDER_STATES, f, ensure_ascii=False, indent=1, sort_keys=True)
+        os.replace(tmp, path)
+        return True
+    except Exception as e:
+        print("مش قادر أكتب ملف حالات الطلبات (%s)." % _safe_reason(e))
+        return False
+
+
 def _notify_owner(text, buttons=None):
     """بيبعت الطلب لصاحب المشروع. بيرجّع True لو اتبعت فعلًا."""
     token, chat = _cfg()
@@ -598,6 +657,7 @@ def _finish(chat, data, username="", full_name=""):
     data = dict(data or {})
     data["order_id"] = order_id
     _ORDER_STATES[order_id] = {"state": "new", "chat": str(chat), "ts": time.time()}
+    save_order_states()
     _order_reset(chat)
     _notify_owner(_order_text(chat, data, username=username, full_name=full_name),
                   admin_buttons(order_id))
@@ -851,8 +911,10 @@ def handle_admin(token, cb, send=None):
         return ""  # مكرر أو رجوع لورا: مفيش تغيير ومفيش رسالة
     send = send or _send
     order["state"] = action
+    save_order_states()
     student_msg = {"paid": MSG_STUDENT_PAID,
-                   "rejected": MSG_STUDENT_REJECTED}.get(action)
+                   "rejected": MSG_STUDENT_REJECTED,
+                   "delivered": MSG_STUDENT_DELIVERED}.get(action)
     if student_msg and order.get("chat"):
         send(token, order["chat"], student_msg)
     send(token, owner, {"paid": MSG_OWNER_PAID,
@@ -976,6 +1038,7 @@ def main():
     except Exception as e:
         print(MSG_BOT_NO_CONNECTION.format(reason=_safe_reason(e, token)))
         return 1
+    load_order_states()
     if not _owner_id():
         print(MSG_NO_OWNER_CHAT)
         return 1
