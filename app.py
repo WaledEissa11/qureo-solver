@@ -210,7 +210,9 @@ def guard():
     exposed = not _is_local and _host_allowed(request.host)
     if exposed and not BASIC_AUTH and not ALLOW_TUNNEL_NO_AUTH:
         return jsonify({"error": "Set QUREO_BASIC_AUTH before exposing the app through a tunnel"}), 403
-    if request.path.startswith('/api/research/topics') or request.path == '/health':
+    # مطابقة تامة: startswith كانت بتخلي أي مسار بيبدأ بالبادئة دي يعدي
+    # من غير مصادقة.
+    if request.path in ('/api/research/topics', '/health'):
         return
     if BASIC_AUTH:
         auth = request.authorization
@@ -536,12 +538,47 @@ def task_json(task_id):
 
 
 
+def _library_dir():
+    """مجلد المكتبة الجاهزة (data/ready_projects)."""
+    from pathlib import Path as _P
+    return _P(__file__).resolve().parent / "data" / "ready_projects"
+
+
+def _safe_id(value, limit=80):
+    """معرّف آمن لاسم ملف: حروف وأرقام و- و_ بس.
+
+    معرّفات المكتبة الحقيقية 12 حرف hex (scripts/build_library.py)، فمفيش
+    حاجة مشروعة بتتأثر بالتنضيف ده.
+    """
+    return "".join(c for c in str(value or "") if c.isalnum() or c in "-_")[:limit]
+
+
+def _library_file(project_id, variant):
+    """مسار نسخة جاهزة، بشرط إنه يفضل جوه مجلد المكتبة.
+
+    project_id جاي من الرابط، فمن غير التنضيف ده أي حد يقدر يخرج بره المجلد
+    بمسار زي ..\\..\\ أو بأي فاصل تاني.
+    """
+    pid = _safe_id(project_id)
+    if not pid:
+        return None
+    base = _library_dir()
+    f = base / ("%s_v%d.json" % (pid, int(variant)))
+    try:
+        root = os.path.realpath(base)
+        real = os.path.realpath(f)
+        if os.path.commonpath([root, real]) != root:
+            return None
+    except (ValueError, OSError):
+        return None
+    return f
+
+
 @app.route("/api/library", methods=["GET"])
 def library_list():
     """قائمة المكتبة الجاهزة: موضوعات مع عدد النسخ."""
     import json as _j
-    from pathlib import Path as _P
-    idx = _P(__file__).resolve().parent / "data" / "ready_projects" / "index.json"
+    idx = _library_dir() / "index.json"
     if not idx.exists():
         return jsonify({"projects": []})
     try:
@@ -554,10 +591,8 @@ def library_list():
 def library_variant(project_id, variant):
     """يرجّع نتيجة نسخة جاهزة كاملة."""
     import json as _j
-    from pathlib import Path as _P
-    f = (_P(__file__).resolve().parent / "data" / "ready_projects"
-         / f"{project_id}_v{variant}.json")
-    if not f.exists():
+    f = _library_file(project_id, variant)
+    if f is None or not f.exists():
         return jsonify({"error": "Variant not found"}), 404
     try:
         _r = _j.loads(f.read_text(encoding="utf-8"))
@@ -571,11 +606,9 @@ def library_variant(project_id, variant):
 def library_variant_pdf(project_id, variant):
     """PDF للمكتبة الجاهزة (يدعم ?template=ministry)."""
     import json as _j
-    from pathlib import Path as _P
     from flask import Response as _R
-    f = (_P(__file__).resolve().parent / "data" / "ready_projects"
-         / f"{project_id}_v{variant}.json")
-    if not f.exists():
+    f = _library_file(project_id, variant)
+    if f is None or not f.exists():
         return jsonify({"error": "Variant not found"}), 404
     try:
         result = _j.loads(f.read_text(encoding="utf-8"))
@@ -592,7 +625,7 @@ def library_variant_pdf(project_id, variant):
             data = build_pdf_bytes(result)
         return _R(data, mimetype="application/pdf",
                   headers={"Content-Disposition":
-                           f'attachment; filename="library_{project_id}_v{variant}.pdf"'})
+                           f'attachment; filename="library_{_safe_id(project_id) or "project"}_v{variant}.pdf"'})
     except Exception as e:
         return server_error("PDF build failed")
 
@@ -608,10 +641,9 @@ def service_worker():
 @app.route("/api/library/project/<project_id>/variant/<int:variant>/docx", methods=["GET"])
 def library_variant_docx(project_id, variant):
     import json as _j
-    from pathlib import Path as _P
     from flask import Response as _R
-    f = (_P(__file__).resolve().parent / "data" / "ready_projects" / f"{project_id}_v{variant}.json")
-    if not f.exists():
+    f = _library_file(project_id, variant)
+    if f is None or not f.exists():
         return jsonify({"error": "Variant not found"}), 404
     try:
         result = _j.loads(f.read_text(encoding="utf-8"))
@@ -620,7 +652,7 @@ def library_variant_docx(project_id, variant):
         return _R(data,
                   mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                   headers={"Content-Disposition":
-                           f'attachment; filename="library_{project_id}_v{variant}.docx"'})
+                           f'attachment; filename="library_{_safe_id(project_id) or "project"}_v{variant}.docx"'})
     except Exception as e:
         return server_error("DOCX build failed")
 
