@@ -193,6 +193,125 @@ class TestEnvFileLoading(unittest.TestCase):
             self.assertEqual(order_bot.load_env_file("/tmp/does-not-exist.env"), 0)
 
 
+class TestTokenPrompt(unittest.TestCase):
+    """لو التوكن مش موجود أو مش شكله صح، البوت نفسه بيطلبه ويحفظه."""
+
+    GOOD = "123456789:" + "A" * 35
+
+    def _env_file(self, body=None):
+        fd, path = tempfile.mkstemp(suffix=".env")
+        os.close(fd)
+        if body is not None:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(body)
+        self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
+        return path
+
+    def _token_lines(self, path):
+        with open(path, encoding="utf-8") as f:
+            return [ln for ln in f.read().splitlines()
+                    if ln.strip().startswith("ORDER_BOT_TOKEN")]
+
+    # ------------------------------------------------ الكتابة في ملف الإعدادات
+
+    def test_existing_token_line_is_replaced_not_appended(self):
+        path = self._env_file("# إعدادات\nORDER_BOT_TOKEN=old-token\nQUREO_TG_CHAT=777\n")
+        order_bot._write_env_token(self.GOOD, path)
+        with open(path, encoding="utf-8") as f:
+            body = f.read()
+        self.assertNotIn("old-token", body)
+        self.assertEqual(body.count("ORDER_BOT_TOKEN="), 1)
+        self.assertIn("ORDER_BOT_TOKEN=" + self.GOOD, body)
+        # كل سطر تاني زي ما هو
+        self.assertIn("# إعدادات", body)
+        self.assertIn("QUREO_TG_CHAT=777", body)
+
+    def test_duplicate_token_lines_collapse_to_one(self):
+        path = self._env_file("ORDER_BOT_TOKEN=a\nQUREO_TG_CHAT=1\nORDER_BOT_TOKEN=b\n")
+        order_bot._write_env_token(self.GOOD, path)
+        self.assertEqual(len(self._token_lines(path)), 1)
+        self.assertIn("ORDER_BOT_TOKEN=" + self.GOOD, self._token_lines(path)[0])
+
+    def test_token_line_is_appended_when_the_file_has_none(self):
+        path = self._env_file("QUREO_TG_CHAT=777\n")
+        order_bot._write_env_token(self.GOOD, path)
+        self.assertEqual(len(self._token_lines(path)), 1)
+        with open(path, encoding="utf-8") as f:
+            self.assertIn("QUREO_TG_CHAT=777", f.read())
+
+    def test_file_is_created_when_absent_and_left_private(self):
+        path = self._env_file(None)
+        os.unlink(path)
+        order_bot._write_env_token(self.GOOD, path)
+        self.assertTrue(os.path.exists(path))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(len(self._token_lines(path)), 1)
+
+    # ------------------------------------------------ السؤال عند التشغيل
+
+    def test_prompt_saves_the_pasted_token_and_sets_it(self):
+        path = self._env_file("QUREO_TG_CHAT=777\n")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(order_bot.getpass, "getpass", return_value=self.GOOD) as ask, \
+                mock.patch.object(order_bot, "ENV_PATH", path), \
+                redirect_stdout(buf):
+            token = order_bot.ensure_token(path)
+            in_env = os.environ.get("ORDER_BOT_TOKEN")
+        self.assertEqual(token, self.GOOD)
+        self.assertEqual(in_env, self.GOOD)
+        self.assertEqual(len(self._token_lines(path)), 1)
+        ask.assert_called()  # مش input(): اللي بيتكتب ميظهرش على الشاشة
+        self.assertNotIn(self.GOOD, buf.getvalue())
+
+    def test_wrong_shape_is_asked_again(self):
+        path = self._env_file("")
+        answers = ["not-a-token", "", self.GOOD]
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(order_bot.getpass, "getpass", side_effect=answers), \
+                redirect_stdout(buf):
+            token = order_bot.ensure_token(path)
+        self.assertEqual(token, self.GOOD)
+        self.assertEqual(len(self._token_lines(path)), 1)
+        self.assertNotIn(self.GOOD, buf.getvalue())
+        self.assertIn(order_bot.MSG_TOKEN_BAD, buf.getvalue())
+
+    def test_giving_up_leaves_no_token(self):
+        path = self._env_file("")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(order_bot.getpass, "getpass", return_value="nope"), \
+                redirect_stdout(buf):
+            self.assertEqual(order_bot.ensure_token(path, tries=2), "")
+        self.assertNotIn("ORDER_BOT_TOKEN", os.environ)
+        self.assertIn(order_bot.MSG_TOKEN_GAVE_UP, buf.getvalue())
+
+    def test_unwritable_file_is_reported_plainly(self):
+        path = self._env_file("")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(order_bot.getpass, "getpass", return_value=self.GOOD), \
+                mock.patch.object(order_bot, "_write_env_token", side_effect=OSError("read-only")), \
+                redirect_stdout(buf):
+            self.assertEqual(order_bot.ensure_token(path), "")
+        self.assertIn(order_bot.MSG_TOKEN_SAVE_FAILED, buf.getvalue())
+        self.assertNotIn(self.GOOD, buf.getvalue())
+
+    def test_valid_token_skips_the_prompt(self):
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": self.GOOD}, clear=True), \
+                mock.patch.object(order_bot.getpass, "getpass",
+                                   side_effect=AssertionError("مش المفروض يسأل")):
+            self.assertEqual(order_bot.ensure_token("/tmp/never.env"), self.GOOD)
+
+    def test_token_shape_check(self):
+        for good in (self.GOOD, "987654321:AAH-abc_123XYZabc_123XYZabc_123XYZab"):
+            self.assertTrue(order_bot._valid_token(good), good)
+        for bad in ("", "   ", "order-tok", "from-file", "123456789:",
+                    ":AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "123456789 AAAA"):
+            self.assertFalse(order_bot._valid_token(bad), bad)
+
+
 class TestOrderBotLeaksNothing(unittest.TestCase):
     def setUp(self):
         order_bot._ORDERS.clear()
