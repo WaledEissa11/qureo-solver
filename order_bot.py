@@ -36,6 +36,10 @@ ORDER_TTL_SECONDS = 20 * 60
 # الشاتات اللي بيتخزن فيها الطلبات وهي شغالة: chat_id (نص) -> {"step", "data", "ts"}
 _ORDERS = {}
 
+# الطلبات اللي اتبعتت لصاحب المشروع: order_id -> {"state", "chat", "ts"}
+_ORDER_STATES = {}
+_ORDER_COUNTER = [0]
+
 # بيانات الخدمة اللي بتتقال للطالب.
 SERVICE_PRICE = "300"
 SERVICE_TEAM_MAX = 5
@@ -117,6 +121,28 @@ MSG_AUTO_FORMAT = "بيوصلك ملف PDF منسق فيه عنوان وجداو
 MSG_AUTO_LEVEL = "بنشتغل لطلاب البكالوريا والثانوي."
 MSG_QUESTION_ACK = "سؤالك وصل، هنرد عليك في أقرب وقت."
 
+# أزرار الإدارة تحت إشعار الطلب — لصاحب المشروع بس.
+BTN_CONFIRM = "تأكيد التحويل"
+BTN_REJECT = "رفض التحويل"
+BTN_DELIVERED = "تم التسليم"
+ADMIN_BUTTONS = (
+    (BTN_CONFIRM, "paid"),
+    (BTN_REJECT, "rejected"),
+    (BTN_DELIVERED, "delivered"),
+)
+
+MSG_STUDENT_PAID = "تم تأكيد التحويل، بدأنا الشغل على بحثك."
+MSG_STUDENT_REJECTED = "إثبات التحويل مش واضح أو المبلغ ناقص، ابعت إثبات تاني."
+MSG_OWNER_PAID = "✅ اتأكد التحويل — الطلب {id} بقى مدفوع."
+MSG_OWNER_REJECTED = "🚫 اترفض التحويل — الطلب {id} بقى مرفوض."
+MSG_OWNER_DELIVERED = "📦 اتسلم — الطلب {id} اتقفل."
+MSG_NO_OWNER_CHAT = ("مفيش QUREO_TG_CHAT في الإعدادات، ومن غيره مفيش حد "
+                     "يقدر يدير الطلبات. البوت مش هيشتغل.")
+
+# الحالة: جديد -> مدفوع -> اتسلم، أو جديد -> مرفوض. مفيش رجوع لورا.
+ORDER_STATES = {"new", "paid", "rejected", "delivered"}
+_ALLOWED = {"paid": ("new",), "rejected": ("new",), "delivered": ("paid",)}
+
 
 def question_notice(chat, text, username="", full_name=""):
     """إشعار صاحب المشروع بسؤال مش معروف — واضح إنه سؤال مش طلب."""
@@ -153,6 +179,11 @@ def is_noise(text):
 
 # (اسم المجموعة، الكلمات، الرد). المطابقة بتاخد أطول كلمة مطابقة، فـ«كام يوم»
 # بتغلب «كام» اللي في مجموعة السعر.
+# مجموعة التحية: ردها هو نص الترحيب نفسه (بيتبني بالاسم)، مش رد ثابت.
+GREETING = "greeting"
+GREETING_WORDS = ("السلام عليكم", "سلام عليكم", "اهلا", "أهلا", "هاي", "hi",
+                  "hello", "صباح الخير", "مساء الخير", "ازيك", "إزيك", "عامل ايه")
+
 AUTO_REPLIES = (
     ("price", ("بكام", "السعر", "سعر", "كام", "التكلفة", "تكلفة", "فلوس"),
      MSG_AUTO_PRICE),
@@ -175,6 +206,7 @@ AUTO_REPLIES = (
                 "وورد", "word"), MSG_AUTO_FORMAT),
     ("level", ("بكالوريا", "ثانوي", "جامعة", "الصف", "صف", "اعدادي"),
      MSG_AUTO_LEVEL),
+    (GREETING, GREETING_WORDS, None),
 )
 
 # رسايل التوكن. البوت هو اللي بيطلب التوكن بنفسه عشان مفيش شل ولا quoting.
@@ -394,13 +426,29 @@ def _send(token, chat, text, buttons=None):
     urllib.request.urlopen(req, timeout=20).read()
 
 
-def _notify_owner(text):
+def _owner_id():
+    """آي دي صاحب المشروع (نفس شات الإشعارات)."""
+    return str(_cfg()[1] or "").strip()
+
+
+def admin_buttons(order_id):
+    """أزرار الإدارة تحت إشعار الطلب — لصاحب المشروع بس."""
+    return [[{"text": label, "callback_data": "adm:%s:%s" % (action, order_id)}]
+            for label, action in ADMIN_BUTTONS]
+
+
+def _new_order_id():
+    _ORDER_COUNTER[0] += 1
+    return "ORD-%04d" % _ORDER_COUNTER[0]
+
+
+def _notify_owner(text, buttons=None):
     """بيبعت الطلب لصاحب المشروع. بيرجّع True لو اتبعت فعلًا."""
     token, chat = _cfg()
     if not token or not chat:
         return False
     try:
-        _send(token, chat, text)
+        _send(token, chat, text, buttons)
         return True
     except Exception:
         return False
@@ -488,6 +536,7 @@ def _order_text(chat, data, username="", full_name=""):
     user = ("@" + str(username)) if username else "مفيش يوزر"
     return "\n".join([
         "طلب بحث جديد — %s (%s جنيه)" % (svc["short"], price),
+        "رقم الطلب: " + str(data.get("order_id") or ""),
         "الاسم: " + str(data.get("name") or ""),
         "الرقم: " + str(data.get("phone") or ""),
         "عدد الطلاب: " + str(data.get("students") or svc["students"] or "1"),
@@ -525,13 +574,20 @@ def buttons_for(txt):
     """الأزرار اللي تتبعت مع الرد، أو None."""
     if str(txt or "").strip().lower() in START_COMMANDS:
         return welcome_buttons()
+    if _auto_match(txt)[0] == GREETING:
+        return welcome_buttons()
     return None
 
 
 def _finish(chat, data, username="", full_name=""):
-    """الطلب كمل: بنقفل الحالة، بنبعت الطلب لصاحب المشروع، وبنسلم الشكر."""
+    """الطلب كمل: بنسجله بحالته، بنبعته لصاحب المشروع بأزرار الإدارة، وبنسلم الشكر."""
+    order_id = _new_order_id()
+    data = dict(data or {})
+    data["order_id"] = order_id
+    _ORDER_STATES[order_id] = {"state": "new", "chat": str(chat), "ts": time.time()}
     _order_reset(chat)
-    _notify_owner(_order_text(chat, data, username=username, full_name=full_name))
+    _notify_owner(_order_text(chat, data, username=username, full_name=full_name),
+                  admin_buttons(order_id))
     return thank_you(data)
 
 
@@ -603,16 +659,12 @@ def _fold(text):
     return " ".join(text.split())
 
 
-def auto_reply(text):
-    """رد تلقائي على سؤال متكرر، أو "" لو مش سؤال معروف.
-
-    أطول كلمة مطابقة هي اللي بتحكم، عشان «كام يوم» تروح للمدة مش للسعر،
-    ومجموعة واحدة بس بترد (مفيش تركيب ردود).
-    """
+def _auto_match(text):
+    """(اسم المجموعة، الرد) لأطول كلمة مطابقة، أو (None, "") لو مفيش."""
     folded = _fold(text)
     if not folded:
-        return ""
-    best_len, best_reply = 0, ""
+        return None, ""
+    best_len, best_reply, best_group = 0, "", None
     for _name, words, reply in AUTO_REPLIES:
         for word in words:
             key = _fold(word)
@@ -623,8 +675,13 @@ def auto_reply(text):
             if not hit and len(key) >= 4:
                 hit = key in folded
             if hit and len(key) > best_len:
-                best_len, best_reply = len(key), reply
-    return best_reply
+                best_len, best_reply, best_group = len(key), reply, _name
+    return best_group, best_reply
+
+
+def auto_reply(text):
+    """رد تلقائي على سؤال متكرر، أو "" لو مش سؤال معروف."""
+    return _auto_match(text)[1]
 
 
 def reply_for(txt, chat=None, username="", full_name=""):
@@ -670,7 +727,9 @@ def reply_for(txt, chat=None, username="", full_name=""):
         _notify_owner(question_notice(chat, t, username=username, full_name=full_name))
         return MSG_QUESTION_ACK
 
-    auto = auto_reply(t)
+    group, auto = _auto_match(t)
+    if group == GREETING:
+        return welcome_text(full_name, username)
     if auto:
         return auto
     if is_noise(t) or t.startswith("/"):
@@ -757,10 +816,45 @@ def _answer_callback(token, callback_id):
         pass
 
 
+def handle_admin(token, cb, send=None):
+    """زر إدارة اتداس: صاحب المشروع بس، وكل تغيير بيحصل مرة واحدة.
+
+    بيرجّع الحالة الجديدة، أو "" لو الطلب اترفض أو مفيش تغيير.
+    """
+    cb = cb or {}
+    data = str(cb.get("data") or "")
+    parts = data.split(":")
+    if len(parts) != 3 or parts[0] != "adm":
+        return ""
+    action, order_id = parts[1], parts[2]
+    order = _ORDER_STATES.get(order_id)
+    if not order:
+        return ""
+    owner = _owner_id()
+    sender = str(((cb.get("from") or {}).get("id")) or "").strip()
+    if not owner or sender != owner:
+        return ""  # مش صاحب المشروع: مفيش أي تغيير
+    if order.get("state") not in _ALLOWED.get(action, ()):
+        return ""  # مكرر أو رجوع لورا: مفيش تغيير ومفيش رسالة
+    send = send or _send
+    order["state"] = action
+    student_msg = {"paid": MSG_STUDENT_PAID,
+                   "rejected": MSG_STUDENT_REJECTED}.get(action)
+    if student_msg and order.get("chat"):
+        send(token, order["chat"], student_msg)
+    send(token, owner, {"paid": MSG_OWNER_PAID,
+                        "rejected": MSG_OWNER_REJECTED,
+                        "delivered": MSG_OWNER_DELIVERED}[action].format(id=order_id))
+    return action
+
+
 def handle_callback(token, cb, send=None):
     """زر خدمة اتداس: بنسجّل الخدمة وسعرها ونبدأ الأسئلة. بيرجّع السؤال الأول."""
     cb = cb or {}
     data = str(cb.get("data") or "")
+    if data.startswith("adm:"):
+        _answer_callback(token, cb.get("id"))
+        return handle_admin(token, cb, send=send)
     chat = ((cb.get("message") or {}).get("chat") or {}).get("id")
     if not chat or not data.startswith("svc:"):
         return ""
@@ -868,6 +962,9 @@ def main():
         return 1
     except Exception as e:
         print(MSG_BOT_NO_CONNECTION.format(reason=_safe_reason(e, token)))
+        return 1
+    if not _owner_id():
+        print(MSG_NO_OWNER_CHAT)
         return 1
     register_commands(token)
     print(MSG_BOT_RUNNING.format(username="@" + username))
