@@ -478,6 +478,7 @@ class TestServicesAndButtons(unittest.TestCase):
             "اختر الخدمة المناسبة لطلب بحثك:\n\n"
             "1. بحث فردي (طالب واحد) — 60 جنيه\n"
             "2. بحث جماعي لكل المواد (من 2 إلى 5 طلاب) — 300 جنيه\n\n"
+            "ملحوظة: البحث يتم عمله على جميع المواد الـ4.\n\n"
             "اضغط على زر \"طلب بحث جديد\" بالأسفل لإرسال بياناتك."))
         self.assertEqual(order_bot.BTN_SINGLE, "بحث فردي — 60 جنيه")
         self.assertEqual(order_bot.BTN_GROUP, "بحث جماعي — 300 جنيه")
@@ -542,6 +543,60 @@ class TestServicesAndButtons(unittest.TestCase):
     def test_unrelated_text_still_gets_the_hint(self):
         with _env():
             self.assertEqual(order_bot.reply_for("السلام عليكم", chat=63), order_bot.MSG_HINT)
+
+    def test_welcome_and_buttons_go_out_in_one_message(self):
+        """مفيش رسالة فاضية: النص والزراير في نفس النداء."""
+        payloads = []
+
+        def fake_urlopen(req, timeout=None):
+            payloads.append(json.loads(req.data.decode()))
+            return _FakeResponse(b'{"ok":true}')
+
+        with _env(), mock.patch.object(order_bot.urllib.request, "urlopen",
+                                       side_effect=fake_urlopen):
+            order_bot._send("tok", 70, order_bot.welcome_text("سارة"),
+                            order_bot.welcome_buttons())
+        self.assertEqual(len(payloads), 1, payloads)
+        self.assertEqual(payloads[0]["text"], order_bot.welcome_text("سارة"))
+        self.assertEqual(payloads[0]["reply_markup"]["inline_keyboard"],
+                         order_bot.welcome_buttons())
+
+    def test_empty_message_is_never_sent(self):
+        calls = []
+        with _env(), mock.patch.object(order_bot.urllib.request, "urlopen",
+                                       side_effect=lambda *a, **k: calls.append(a)):
+            order_bot._send("tok", 71, "")
+            order_bot._send("tok", 71, "   ", order_bot.welcome_buttons())
+        self.assertEqual(calls, [], "رسالة فاضية لازم تتحجب خالص")
+
+    def test_start_sends_exactly_one_non_empty_message(self):
+        sent = []
+        queue = [("/start", "sara", "سارة")]
+
+        def fake_urlopen(url, timeout=None):
+            if not queue:
+                raise KeyboardInterrupt
+            text, user, name = queue.pop(0)
+            return _FakeResponse(json.dumps({"result": [{
+                "update_id": 1,
+                "message": {"chat": {"id": 72}, "text": text,
+                            "from": {"username": user, "first_name": name}}}]}).encode())
+
+        def fake_send(token, chat, text, buttons=None):
+            sent.append((text, buttons))
+
+        with _env(), \
+                mock.patch.object(order_bot.urllib.request, "urlopen", side_effect=fake_urlopen), \
+                mock.patch.object(order_bot, "_send", side_effect=fake_send):
+            try:
+                order_bot._loop()
+            except KeyboardInterrupt:
+                pass
+        self.assertEqual(len(sent), 1, sent)
+        text, buttons = sent[0]
+        self.assertTrue(text.strip(), "مفيش نص فاضي")
+        self.assertEqual(text, order_bot.welcome_text("سارة"))
+        self.assertEqual(buttons, order_bot.welcome_buttons())
 
     def test_each_button_starts_its_own_flow(self):
         cases = (("single", "60", "بحث فردي (طالب واحد)"),

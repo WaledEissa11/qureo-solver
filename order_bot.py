@@ -48,6 +48,7 @@ MSG_START = (
     "اختر الخدمة المناسبة لطلب بحثك:\n\n"
     "1. بحث فردي (طالب واحد) — 60 جنيه\n"
     "2. بحث جماعي لكل المواد (من 2 إلى 5 طلاب) — 300 جنيه\n\n"
+    "ملحوظة: البحث يتم عمله على جميع المواد الـ4.\n\n"
     "اضغط على زر \"طلب بحث جديد\" بالأسفل لإرسال بياناتك."
 )
 
@@ -270,6 +271,14 @@ def _cfg():
 
 
 def _send(token, chat, text, buttons=None):
+    """رسالة واحدة: النص والزراير في نفس النداء.
+
+    رسالة فاضية ممنوعة خالص — لو مفيش نص مش بنبعت حاجة، عشان مفيش بالون
+    فاضي يطلع للطالب.
+    """
+    text = str(text or "")
+    if not text.strip():
+        return
     payload = {"chat_id": chat, "text": text, "disable_web_page_preview": True}
     if buttons:
         payload["reply_markup"] = {"inline_keyboard": buttons}
