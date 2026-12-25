@@ -607,7 +607,7 @@ class TestServicesAndButtons(unittest.TestCase):
             "التكلفة: 300 جنيه\n"
             "مدة التسليم: من 2 لـ3 أيام\n"
             "طريقة الدفع: فودافون كاش على " + order_bot.VODAFONE_CASH_NUMBER + "\n\n"
-            "لو مناسب، ابعت الموضوع أو الدفعة لتأكيد الحجز."))
+            "لو مناسب، حوّل المبلغ كامل مقدم على فودافون كاش وابعت الموضوع — ونبدأ فوراً."))
 
     def test_thank_you_uses_the_price_of_the_chosen_service(self):
         single = order_bot.thank_you({"service": "single", "price": "60",
@@ -622,6 +622,18 @@ class TestServicesAndButtons(unittest.TestCase):
         self.assertEqual(len(order_bot.VODAFONE_CASH_NUMBER), 11)
         # الرقم في order_bot.py وبس: التست مش بيكتب الرقم بنفسه
         self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, __file__ and open(__file__, encoding="utf-8").read())
+
+    def test_payment_is_upfront_and_the_old_wording_is_gone(self):
+        self.assertEqual(
+            order_bot.MSG_DONE_TAIL,
+            "لو مناسب، حوّل المبلغ كامل مقدم على فودافون كاش وابعت الموضوع — ونبدأ فوراً.")
+        text = order_bot.thank_you({"service": "group", "price": "300", "name": "منى",
+                                    "phone": "01012345678", "students": 3,
+                                    "subject": "اللغة العربية"})
+        self.assertIn(order_bot.MSG_DONE_TAIL, text)
+        self.assertIn("كامل مقدم", text)
+        self.assertNotIn("أو الدفعة", text)
+        self.assertNotIn("لتأكيد الحجز", text)
 
     def test_thank_you_has_no_leftovers_from_the_old_text(self):
         text = order_bot.thank_you({"service": "group", "price": "300", "name": "منى",
