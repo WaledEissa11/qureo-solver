@@ -747,7 +747,9 @@ class TestServicesAndButtons(unittest.TestCase):
         self.assertTrue(order_bot.VODAFONE_CASH_NUMBER.isdigit())
         self.assertEqual(len(order_bot.VODAFONE_CASH_NUMBER), 11)
         # الرقم في order_bot.py وبس: التست مش بيكتب الرقم بنفسه
-        self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, __file__ and open(__file__, encoding="utf-8").read())
+        import pathlib
+        here = pathlib.Path(__file__).read_text(encoding="utf-8")
+        self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, here)
 
     def test_payment_is_upfront_and_the_old_wording_is_gone(self):
         self.assertEqual(
@@ -801,6 +803,79 @@ class TestServicesAndButtons(unittest.TestCase):
                 self.assertIn("الشات: 21", msg)
                 self.assertRegex(msg, r"الوقت: \d{4}-\d{2}-\d{2} \d{2}:\d{2}")
                 self.assertNotIn("📥", msg, "الشكل القديم اتشال")
+
+
+class TestAutoReplies(unittest.TestCase):
+    """أسئلة الطلاب المتكررة بتاخد رد قصير، والطلب الشغال بياخد الرسالة كإجابة."""
+
+    def setUp(self):
+        order_bot._ORDERS.clear()
+        self.addCleanup(order_bot._ORDERS.clear)
+
+    def _ask(self, text, chat=100):
+        with _env():
+            return order_bot.reply_for(text, chat=chat)
+
+    def test_price_questions(self):
+        for q in ("بكام؟", "السعر كام", "سعر البحث", "كام", "بكام البحث"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_PRICE, q)
+        self.assertIn("60", order_bot.MSG_AUTO_PRICE)
+        self.assertIn("300", order_bot.MSG_AUTO_PRICE)
+        self.assertIn("كل المواد", order_bot.MSG_AUTO_PRICE)
+
+    def test_duration_questions(self):
+        for q in ("كام يوم", "المدة قد ايه", "امتى هيتسلم", "التسليم امتى", "هيتسلم امتى"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_DURATION, q)
+        self.assertIn("2 لـ3 أيام", order_bot.MSG_AUTO_DURATION)
+
+    def test_payment_questions(self):
+        for q in ("الدفع ازاي", "ادفع ازاي", "فودافون ولا كاش", "كاش؟"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_PAYMENT, q)
+        self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, order_bot.MSG_AUTO_PAYMENT)
+
+    def test_how_to_order_questions(self):
+        for q in ("ازاي اطلب", "اطلب ازاي", "عايز بحث", "محتاج بحث"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_HOWTO, q)
+        self.assertIn("/طلب", order_bot.MSG_AUTO_HOWTO)
+
+    def test_service_questions(self):
+        for q in ("بتعملوا ايه", "الخدمة ايه", "بتنظموا ايه"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_SERVICE, q)
+
+    def test_common_spelling_variants_still_match(self):
+        # ة/ه و أ/ا و ى/ي
+        self.assertEqual(self._ask("الخدمه ايه"), order_bot.MSG_AUTO_SERVICE)
+        self.assertEqual(self._ask("بتعملوا إيه"), order_bot.MSG_AUTO_SERVICE)
+        self.assertEqual(self._ask("إزاي أطلب"), order_bot.MSG_AUTO_HOWTO)
+        self.assertEqual(self._ask("كام يوم التسليم"), order_bot.MSG_AUTO_DURATION)
+
+    def test_only_one_group_answers(self):
+        """«كام يوم» تغلب «كام»: رد واحد بس ومفيش تركيب ردود."""
+        out = self._ask("بكام وكام يوم التسليم")
+        self.assertEqual(out, order_bot.MSG_AUTO_DURATION)
+        self.assertNotIn("60", out)
+
+    def test_commands_still_win_over_keywords(self):
+        with _env():
+            self.assertEqual(order_bot.reply_for("/help", chat=101), order_bot.MSG_HELP)
+            self.assertEqual(order_bot.reply_for("/pricing", chat=101), order_bot.MSG_PRICING)
+            self.assertEqual(order_bot.reply_for("/start", chat=101),
+                             order_bot.welcome_text(""))
+
+    def test_mid_order_a_question_is_an_answer_not_a_keyword(self):
+        with _env():
+            order_bot._order_start(102, "group")
+            # «بكام» هنا اسم الطالب، مش سؤال سعر
+            self.assertEqual(order_bot.reply_for("بكام", chat=102), order_bot.MSG_ASK_PHONE)
+            self.assertEqual(order_bot._order_get(102)["data"]["name"], "بكام")
+            # وبعد كده كمان الرسايل بتتحسب إجابات
+            order_bot.reply_for("01012345678", chat=102)
+            self.assertEqual(order_bot._order_get(102)["step"], "students")
+            self.assertEqual(order_bot.reply_for("كام يوم", chat=102), order_bot.MSG_BAD_COUNT)
+
+    def test_unrelated_messages_still_get_the_hint(self):
+        for q in ("السلام عليكم", "شكراً", "معلش سؤال"):
+            self.assertEqual(self._ask(q), order_bot.MSG_HINT, q)
 
 
 class TestNoLinksAnywhere(unittest.TestCase):
