@@ -278,6 +278,7 @@ class TestTokenPrompt(unittest.TestCase):
         path = self._env_file("QUREO_TG_CHAT=777\n")
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(order_bot, "_stdin_is_tty", return_value=True), \
                 mock.patch.object(order_bot.getpass, "getpass", return_value=self.GOOD) as ask, \
                 mock.patch.object(order_bot, "ENV_PATH", path), \
                 redirect_stdout(buf):
@@ -294,6 +295,7 @@ class TestTokenPrompt(unittest.TestCase):
         answers = ["not-a-token", "", self.GOOD]
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(order_bot, "_stdin_is_tty", return_value=True), \
                 mock.patch.object(order_bot.getpass, "getpass", side_effect=answers), \
                 redirect_stdout(buf):
             token = order_bot.ensure_token(path)
@@ -306,6 +308,7 @@ class TestTokenPrompt(unittest.TestCase):
         path = self._env_file("")
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(order_bot, "_stdin_is_tty", return_value=True), \
                 mock.patch.object(order_bot.getpass, "getpass", return_value="nope"), \
                 redirect_stdout(buf):
             self.assertEqual(order_bot.ensure_token(path, tries=2), "")
@@ -316,12 +319,60 @@ class TestTokenPrompt(unittest.TestCase):
         path = self._env_file("")
         buf = io.StringIO()
         with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(order_bot, "_stdin_is_tty", return_value=True), \
                 mock.patch.object(order_bot.getpass, "getpass", return_value=self.GOOD), \
                 mock.patch.object(order_bot, "_write_env_token", side_effect=OSError("read-only")), \
                 redirect_stdout(buf):
             self.assertEqual(order_bot.ensure_token(path), "")
         self.assertIn(order_bot.MSG_TOKEN_SAVE_FAILED, buf.getvalue())
         self.assertNotIn(self.GOOD, buf.getvalue())
+
+    def test_platform_variables_win_over_the_env_file(self):
+        """BOT_TOKEN و ADMIN_ID الأول، وبعدهم أسماء تيرمكس القديمة."""
+        path = self._env_file("ORDER_BOT_TOKEN=old-file-token\nQUREO_TG_CHAT=111\n")
+        with mock.patch.dict(os.environ, {"BOT_TOKEN": self.GOOD,
+                                          "ADMIN_ID": "222",
+                                          "ORDER_BOT_TOKEN": "old-env-token"},
+                             clear=True), \
+                mock.patch.object(order_bot, "ENV_PATH", path):
+            self.assertEqual(order_bot._cfg(), (self.GOOD, "222"))
+            # التوكن الجديد بيمنع السؤال خالص
+            self.assertEqual(order_bot.ensure_token(path), self.GOOD)
+
+    def test_admin_id_is_read_from_the_environment(self):
+        with mock.patch.dict(os.environ, {"ADMIN_ID": "333"}, clear=True), \
+                mock.patch.object(order_bot, "ENV_PATH", "/tmp/never.env"):
+            self.assertEqual(order_bot._owner_id(), "333")
+
+    def test_no_token_and_no_terminal_fails_loudly_without_prompting(self):
+        """سيرفر من غير طرفية: مفيش سؤال، ومفيش تعليق — رسالة واضحة وخروج."""
+        path = self._env_file("")
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(order_bot, "ENV_PATH", path), \
+                mock.patch.object(order_bot, "_stdin_is_tty", return_value=False), \
+                mock.patch.object(order_bot.getpass, "getpass",
+                                  side_effect=AssertionError("مفيش سؤال من غير طرفية")), \
+                redirect_stdout(buf):
+            self.assertEqual(order_bot.ensure_token(path), "")
+            self.assertEqual(order_bot.main(), 1)
+        self.assertIn(order_bot.MSG_TOKEN_NO_TTY, buf.getvalue())
+        self.assertNotIn("ORDER_BOT_TOKEN", os.environ)
+
+    def test_a_worker_with_platform_variables_starts_without_any_env_file(self):
+        """Railway: BOT_TOKEN و ADMIN_ID من المتغيرات بس، ومفيش ملف إعدادات."""
+        token = "123456789:" + "A" * 35
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"BOT_TOKEN": token, "ADMIN_ID": "777"},
+                             clear=True), \
+                mock.patch.object(order_bot, "ENV_PATH", "/tmp/never.env"), \
+                mock.patch.object(order_bot, "_api", return_value={
+                    "ok": True, "result": {"username": "BahthLabEgBot"}}), \
+                mock.patch.object(order_bot, "register_commands", return_value=True), \
+                mock.patch.object(order_bot.threading, "Thread"), \
+                redirect_stdout(buf):
+            self.assertEqual(order_bot.main(), 0, buf.getvalue())
+        self.assertIn("order_bot شغال كـ @BahthLabEgBot", buf.getvalue())
 
     def test_valid_token_skips_the_prompt(self):
         with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": self.GOOD}, clear=True), \
@@ -466,6 +517,28 @@ class TestStartupIdentity(unittest.TestCase):
         out = buf.getvalue()
         self.assertEqual(out.count(order_bot.MSG_BOT_NETWORK.split("(")[0]), 1, out)
         self.assertIn("مفيش اتصال", out)
+
+    def test_loop_says_when_another_copy_is_polling_the_same_token(self):
+        """409 Conflict = نسختين على نفس التوكن: رسالة واضحة مرة واحدة."""
+        buf = io.StringIO()
+        calls = []
+
+        def fake(url, timeout=None):
+            calls.append(url)
+            if len(calls) == 1:
+                raise order_bot.urllib.error.HTTPError(url, 409, "Conflict", {}, None)
+            raise KeyboardInterrupt
+
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": self.TOKEN}, clear=True), \
+                mock.patch.object(order_bot.urllib.request, "urlopen", side_effect=fake), \
+                mock.patch.object(order_bot.time, "sleep") as sleep, \
+                redirect_stdout(buf):
+            with self.assertRaises(KeyboardInterrupt):
+                order_bot._loop()
+        out = buf.getvalue()
+        self.assertEqual(out.count(order_bot.MSG_BOT_CONFLICT), 1, out)
+        self.assertNotIn(order_bot.MSG_BOT_NETWORK.split("(")[0], out)
+        self.assertEqual(sleep.call_args[0][0], 10)
 
 
 class TestServicesAndButtons(unittest.TestCase):
@@ -1187,6 +1260,7 @@ class TestAdminButtons(unittest.TestCase):
         code, out = self._boot("")
         self.assertEqual(code, 1)
         self.assertIn(order_bot.MSG_NO_OWNER_CHAT, out)
+        self.assertIn("ADMIN_ID", order_bot.MSG_NO_OWNER_CHAT)
 
     def test_startup_refuses_a_non_numeric_admin_id(self):
         for bad in ("abc", "sara", "77 7"):
