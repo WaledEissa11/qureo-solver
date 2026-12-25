@@ -76,27 +76,35 @@ MSG_ASK_SUBJECT = "ما هي المادة أو اسم المشروع؟"
 # الجملة الأخيرة في رسالة الشكر ثابت لوحده عشان تتغير من مكان واحد.
 MSG_DONE_TAIL = "سنتواصل معك قريباً على تليجرام أو واتساب لتأكيد التفاصيل."
 
-MSG_DONE_TEMPLATE = (
-    "تم استلام طلبك بنجاح!\n"
-    "البيانات المسجلة:\n"
-    "• الاسم: {name}\n"
-    "• الرقم: {phone}\n"
-    "• عدد الطلاب: {students}\n"
-    "• المادة / الخدمة: {subject}\n\n"
-    "{tail}"
-)
+MSG_DELIVERY_LINE = "التسليم: من 2 لـ3 أيام"
+
+# رقم فودافون كاش. فاضي لحد ما واليد يأكده: السطر بيتشال خالص بدل ما يتبعت
+# رقم مؤقت أو مكان فاضي للطالب.
+VODAFONE_CASH_NUMBER = ""
 
 
 def thank_you(data):
-    """رسالة الشكر بنص واليد، والبيانات اللي الطالب كتبها."""
+    """رسالة الشكر بنص واليد: البيانات والسعر والتسليم وطريقة الدفع."""
     data = data or {}
-    return MSG_DONE_TEMPLATE.format(
-        name=str(data.get("name") or ""),
-        phone=str(data.get("phone") or ""),
-        students=str(data.get("students") or "1"),
-        subject=str(data.get("subject") or ""),
-        tail=MSG_DONE_TAIL,
-    )
+    service = str(data.get("service") or DEFAULT_SERVICE)
+    svc = SERVICES.get(service) or SERVICES[DEFAULT_SERVICE]
+    price = str(data.get("price") or svc["price"])
+    lines = [
+        "تم استلام طلبك بنجاح!",
+        "البيانات المسجلة:",
+        "• الاسم: " + str(data.get("name") or ""),
+        "• الرقم: " + str(data.get("phone") or ""),
+        "• عدد الطلاب: " + str(data.get("students") or "1"),
+        "• المادة / الخدمة: " + str(data.get("subject") or ""),
+        "",
+        "السعر: " + price + " جنيه",
+        MSG_DELIVERY_LINE,
+    ]
+    number = str(VODAFONE_CASH_NUMBER or "").strip()
+    if number:
+        lines.append("الدفع: فودافون كاش على " + number)
+    lines += ["", MSG_DONE_TAIL]
+    return "\n".join(lines)
 MSG_CANCELLED = "اتلغى الطلب. لو حابب تبدأ من جديد ابعت /طلب."
 MSG_NOTHING_TO_CANCEL = "مفيش طلب شغال يتلغي. عايز تطلب؟ ابعت /طلب."
 MSG_HINT = "لطلب تنظيم بحث ابعت /طلب."

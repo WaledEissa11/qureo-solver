@@ -578,7 +578,8 @@ class TestServicesAndButtons(unittest.TestCase):
                               order_bot.reply_for("اللغة العربية", chat=41))
 
     def test_thank_you_copy_is_verbatim(self):
-        text = order_bot.thank_you({"name": "منى حسن", "phone": "01067267160",
+        text = order_bot.thank_you({"service": "group", "price": "300",
+                                    "name": "منى حسن", "phone": "01067267160",
                                     "students": 3, "subject": "اللغة العربية"})
         self.assertEqual(text, (
             "تم استلام طلبك بنجاح!\n"
@@ -587,7 +588,30 @@ class TestServicesAndButtons(unittest.TestCase):
             "• الرقم: 01067267160\n"
             "• عدد الطلاب: 3\n"
             "• المادة / الخدمة: اللغة العربية\n\n"
+            "السعر: 300 جنيه\n"
+            "التسليم: من 2 لـ3 أيام\n\n"
             + order_bot.MSG_DONE_TAIL))
+
+    def test_thank_you_shows_the_price_of_the_chosen_service(self):
+        single = order_bot.thank_you({"service": "single", "price": "60",
+                                      "name": "أحمد", "phone": "01011309881",
+                                      "students": 1, "subject": "اللغة العربية"})
+        self.assertIn("السعر: 60 جنيه", single)
+        self.assertIn("• عدد الطلاب: 1", single)
+        self.assertEqual(order_bot.MSG_DELIVERY_LINE, "التسليم: من 2 لـ3 أيام")
+
+    def test_payment_line_is_left_out_until_the_number_is_set(self):
+        data = {"service": "group", "price": "300", "name": "منى",
+                "phone": "01067267160", "students": 3, "subject": "اللغة العربية"}
+        with mock.patch.object(order_bot, "VODAFONE_CASH_NUMBER", ""):
+            self.assertNotIn("فودافون", order_bot.thank_you(data))
+            self.assertNotIn("الدفع:", order_bot.thank_you(data))
+        with mock.patch.object(order_bot, "VODAFONE_CASH_NUMBER", "01001234567"):
+            text = order_bot.thank_you(data)
+        self.assertIn("الدفع: فودافون كاش على 01001234567", text)
+        # السطر بيقعد مكانه الصح: بعد التسليم وقبل الجملة الأخيرة
+        self.assertLess(text.index("التسليم:"), text.index("الدفع:"))
+        self.assertLess(text.index("الدفع:"), text.index(order_bot.MSG_DONE_TAIL))
         # الجملة الأخيرة ثابت لوحده: تغييرها من مكان واحد
         self.assertEqual(order_bot.MSG_DONE_TAIL,
                          "سنتواصل معك قريباً على تليجرام أو واتساب لتأكيد التفاصيل.")
