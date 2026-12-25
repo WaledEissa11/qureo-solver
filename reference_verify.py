@@ -17,11 +17,12 @@ from __future__ import annotations
 
 import re
 import time
+import urllib.parse
 
 import requests
 
 import sources as _sources
-from source_check import YEAR_RE, _is_public_http_url, dedupe, extract_locator
+from source_check import DOI_RE, YEAR_RE, _is_public_http_url, dedupe, extract_locator
 
 TIMEOUT = 6.0
 MAX_BYTES = 400_000
@@ -106,6 +107,42 @@ def _body_of(resp):
     else:
         text = str(raw or "")[:MAX_BYTES]
     return ctype, text
+
+
+CROSSREF_WORKS = "https://api.crossref.org/works/"
+
+
+def _crossref_metadata(doi, timeout=None, cache=None):
+    """بيانات الـDOI من السجل الرسمي (Crossref): العنوان والسنة.
+
+    ده أهم من صفحة الناشر: صفحات كتير (زي دوريات بنك المعرفة) بترفض الفحص
+    الآلي بـ403/429 أو بتقطع الاتصال، مع إن الـDOI نفسه مسجّل وموجود. السجل
+    الرسمي بيردّ، فبنستخدمه كدليل أول للـDOI.
+    """
+    cache = _CACHE if cache is None else cache
+    key = "crossref:" + doi
+    if key in cache:
+        return cache[key]
+    url = CROSSREF_WORKS + urllib.parse.quote(doi, safe="/")
+    result = {"status": "error"}
+    try:
+        _polite_wait(url)
+        resp = requests.get(url, timeout=timeout or TIMEOUT,
+                            headers={"User-Agent": UA, "Accept": "application/json"})
+        if resp.status_code == 404:
+            result = {"status": "not_found"}
+        elif resp.status_code == 200:
+            msg = (resp.json() or {}).get("message") or {}
+            title = msg.get("title") or []
+            if isinstance(title, list):
+                title = title[0] if title else ""
+            parts = ((msg.get("issued") or {}).get("date-parts") or [[None]])[0]
+            year = str(parts[0]) if parts and parts[0] else ""
+            result = {"status": "ok", "title": str(title or ""), "year": year}
+    except Exception:
+        result = {"status": "error"}
+    cache[key] = result
+    return result
 
 
 def _fetch(url, cache=None, timeout=None):
@@ -249,6 +286,24 @@ def check_ref(ref, cache=None, timeout=None):
     kind, value = extract_locator(ref)
     if not kind:
         return {"ref": ref, "status": "no_locator", "reason": "مفيش رابط أو DOI للتحقق"}
+
+    # الـDOI ممكن ييجي لوحده أو جوه رابط doi.org — الاتنين نتحقق منهم من السجل
+    _m = DOI_RE.search(value or "")
+    doi = _m.group(0).rstrip(".,;)»]") if _m else None
+    if doi:
+        meta = _crossref_metadata(doi, timeout=timeout, cache=cache)
+        if meta.get("status") == "not_found":
+            return {"ref": ref, "status": "unverified",
+                    "reason": "الـDOI مش موجود في سجل Crossref"}
+        if meta.get("status") == "ok" and meta.get("title"):
+            ok, why = _matches(ref, meta["title"], meta["title"])
+            if ok:
+                return {"ref": ref, "status": "verified", "content_verified": True,
+                        "final_url": "https://doi.org/" + doi,
+                        "reason": "الـDOI مسجّل والعنوان مطابق (%s)" % why}
+            return {"ref": ref, "status": "unverified",
+                    "reason": "الـDOI مسجّل بس بيروح لعنوان تاني: %s"
+                              % meta["title"][:60]}
 
     url = value if kind == "url" else "https://doi.org/" + value
     got = _fetch(url, cache, timeout=timeout)
