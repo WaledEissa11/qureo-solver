@@ -5,15 +5,19 @@
 مالهمش علاقة بالموقع يقدروا يطلبوا. مفيش فيه أي حاجة عن الموقع أو الإحصائيات
 أو أي أمر إداري، ومش بيستورد tg_bot ولا بيشاركه التوكن.
 
-الإعدادات (من البيئة أو ~/.bahthlab.env):
-    ORDER_BOT_TOKEN   توكن البوت (أو QUREO_ORDER_BOT_TOKEN)
-    QUREO_TG_CHAT     شات صاحب المشروع اللي بيوصله الطلب
+الإعدادات (بالترتيب: متغير بيئة حقيقي، وبعده ~/.bahthlab.env):
+    BOT_TOKEN         توكن البوت (الاسم القديم: ORDER_BOT_TOKEN أو
+                      QUREO_ORDER_BOT_TOKEN)
+    ADMIN_ID          شات صاحب المشروع اللي بيوصله الطلب (الاسم القديم:
+                      QUREO_TG_CHAT)
 
 التشغيل:
     python3 order_bot.py
 
-لو التوكن مش موجود أو مش شكله صح، البوت نفسه بيطلبه منك عند التشغيل،
-بيقراه من غير ما يظهر على الشاشة، وبيحفظه في ~/.bahthlab.env.
+لو التوكن مش موجود أو مش شكله صح والبوت شغال على طرفية، بيطلبه منك عند
+التشغيل، بيقراه من غير ما يظهر على الشاشة، وبيحفظه في ~/.bahthlab.env.
+على سيرفر (Railway مثلاً) مفيش طرفية: لازم BOT_TOKEN وADMIN_ID يبقوا في
+متغيرات البيئة، وإلا البوت بيقف برسالة واضحة بدل ما يستنى حد يكتب.
 """
 import getpass
 import json
@@ -140,9 +144,9 @@ MSG_STUDENT_DELIVERED = "تم تسليم بحثك، بالتوفيق."
 MSG_OWNER_PAID = "✅ اتأكد التحويل — الطلب {id} بقى مدفوع."
 MSG_OWNER_REJECTED = "🚫 اترفض التحويل — الطلب {id} بقى مرفوض."
 MSG_OWNER_DELIVERED = "📦 اتسلم — الطلب {id} اتقفل."
-MSG_NO_OWNER_CHAT = ("مفيش QUREO_TG_CHAT في الإعدادات، ومن غيره مفيش حد "
-                     "يقدر يدير الطلبات. البوت مش هيشتغل.")
-MSG_BAD_ADMIN_ID = ("QUREO_TG_CHAT لازم يكون آي دي صاحب المشروع الرقمي: "
+MSG_NO_OWNER_CHAT = ("مفيش ADMIN_ID (أو QUREO_TG_CHAT) في الإعدادات، ومن غيره "
+                     "مفيش حد يقدر يدير الطلبات. البوت مش هيشتغل.")
+MSG_BAD_ADMIN_ID = ("ADMIN_ID (أو QUREO_TG_CHAT) لازم يكون آي دي صاحب المشروع الرقمي: "
                     "مش فاضي، ولا نص، ولا آي دي البوت نفسه. البوت مش هيشتغل.")
 
 # الحالة: جديد -> مدفوع -> اتسلم، أو جديد -> مرفوض. مفيش رجوع لورا.
@@ -230,6 +234,12 @@ MSG_TOKEN_SAVE_FAILED = (
     "اتأكد من صلاحيات الملف (أو من إن البيت عندك بيتكتب فيه) وجرّب تاني."
 )
 MSG_TOKEN_GAVE_UP = "مفيش توكن صالح، البوت مش هيشتغل."
+# على سيرفر مفيش طرفية: مفيش حد يكتب التوكن، فبنقف برسالة واضحة.
+MSG_TOKEN_NO_TTY = (
+    "مفيش توكن في متغيرات البيئة ولا في ملف الإعدادات، والبوت مش شغال على "
+    "طرفية عشان يسأل. حدّد BOT_TOKEN في متغيرات البيئة (توكن من @BotFather) "
+    "وشغّله تاني."
+)
 
 # رسايل التشغيل: هوية البوت، وتوكن غلط، ومشكلة شبكة.
 MSG_BOT_RUNNING = "order_bot شغال كـ {username}"
@@ -243,6 +253,10 @@ MSG_BOT_NO_CONNECTION = (
 )
 MSG_BOT_NETWORK = (
     "مش قادر أوصل لتيليجرام دلوقتي ({reason}). بحاول تاني كل 5 ثواني."
+)
+MSG_BOT_CONFLICT = (
+    "في نسخة تانية من البوت شغالة على نفس التوكن (تيليجرام: Conflict). "
+    "اقفل النسخة التانية عشان يفضل بوت واحد بس بيقرأ الرسايل."
 )
 
 START_COMMANDS = ("/طلب", "/order", "/start")
@@ -380,6 +394,11 @@ def ensure_token(path=None, tries=3):
         os.environ.setdefault("ORDER_BOT_TOKEN", token)
         return token
 
+    # مفيش توكن ومفيش طرفية (سيرفر): وقفة واضحة بدل ما يستنى للأبد.
+    if not _stdin_is_tty():
+        print(MSG_TOKEN_NO_TTY)
+        return ""
+
     for attempt in range(max(1, int(tries))):
         print(MSG_TOKEN_ASK if attempt == 0 else MSG_TOKEN_BAD)
         try:
@@ -401,16 +420,38 @@ def ensure_token(path=None, tries=3):
     return ""
 
 
+def _pick(*names, env=None):
+    """أول قيمة موجودة: متغير بيئة حقيقي الأول، وبعده ملف الإعدادات."""
+    for name in names:
+        value = (os.getenv(name, "") or "").strip()
+        if value:
+            return value
+    env = _read_env() if env is None else env
+    for name in names:
+        value = (env.get(name, "") or "").strip()
+        if value:
+            return value
+    return ""
+
+
 def _cfg():
-    """(توكن البوت، شات صاحب المشروع)."""
+    """(توكن البوت، شات صاحب المشروع).
+
+    الأسماء اللي على المنصات (BOT_TOKEN و ADMIN_ID) الأول، وأسماء تيرمكس
+    القديمة (ORDER_BOT_TOKEN / QUREO_TG_CHAT) لسه شغالة زي ما هي.
+    """
     env = _read_env()
-    token = (os.getenv("ORDER_BOT_TOKEN", "").strip()
-             or os.getenv("QUREO_ORDER_BOT_TOKEN", "").strip()
-             or env.get("ORDER_BOT_TOKEN", "").strip()
-             or env.get("QUREO_ORDER_BOT_TOKEN", "").strip())
-    chat = (os.getenv("QUREO_TG_CHAT", "").strip()
-            or env.get("QUREO_TG_CHAT", "").strip())
+    token = _pick("BOT_TOKEN", "ORDER_BOT_TOKEN", "QUREO_ORDER_BOT_TOKEN", env=env)
+    chat = _pick("ADMIN_ID", "QUREO_TG_CHAT", env=env)
     return token, chat
+
+
+def _stdin_is_tty():
+    """هل فيه طرفية حقيقية قدام البوت؟ (على سيرفر: لأ)"""
+    try:
+        return bool(sys.stdin) and sys.stdin.isatty()
+    except Exception:
+        return False
 
 
 def _send(token, chat, text, buttons=None):
@@ -981,6 +1022,7 @@ def _loop():
         return
     offset = 0
     said_network = False
+    said_conflict = False
     while True:
         try:
             res = _get_updates(token, offset)
@@ -988,6 +1030,7 @@ def _loop():
                 print(MSG_BOT_WRONG_TOKEN)
                 return
             said_network = False
+            said_conflict = False
             for u in res.get("result", []):
                 offset = int(u.get("update_id", 0)) + 1
                 cb = u.get("callback_query")
@@ -1016,6 +1059,18 @@ def _loop():
         except BotTokenError:
             print(MSG_BOT_WRONG_TOKEN)
             return
+        except urllib.error.HTTPError as e:
+            # 409 = نسختين بيقروا نفس التوكن في نفس الوقت.
+            if getattr(e, "code", None) == 409:
+                if not said_conflict:
+                    print(MSG_BOT_CONFLICT)
+                    said_conflict = True
+                time.sleep(10)
+                continue
+            if not said_network:
+                print(MSG_BOT_NETWORK.format(reason=_safe_reason(e, token)))
+                said_network = True
+            time.sleep(5)
         except Exception as e:
             if not said_network:
                 print(MSG_BOT_NETWORK.format(reason=_safe_reason(e, token)))
