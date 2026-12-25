@@ -138,6 +138,8 @@ MSG_OWNER_REJECTED = "🚫 اترفض التحويل — الطلب {id} بقى 
 MSG_OWNER_DELIVERED = "📦 اتسلم — الطلب {id} اتقفل."
 MSG_NO_OWNER_CHAT = ("مفيش QUREO_TG_CHAT في الإعدادات، ومن غيره مفيش حد "
                      "يقدر يدير الطلبات. البوت مش هيشتغل.")
+MSG_BAD_ADMIN_ID = ("QUREO_TG_CHAT لازم يكون آي دي صاحب المشروع الرقمي: "
+                    "مش فاضي، ولا نص، ولا آي دي البوت نفسه. البوت مش هيشتغل.")
 
 # الحالة: جديد -> مدفوع -> اتسلم، أو جديد -> مرفوض. مفيش رجوع لورا.
 ORDER_STATES = {"new", "paid", "rejected", "delivered"}
@@ -429,6 +431,17 @@ def _send(token, chat, text, buttons=None):
 def _owner_id():
     """آي دي صاحب المشروع (نفس شات الإشعارات)."""
     return str(_cfg()[1] or "").strip()
+
+
+def _valid_admin_id(admin, token=""):
+    """آي دي صاحب المشروع لازم يكون رقم، وميكونش فاضي ولا آي دي البوت نفسه."""
+    admin = str(admin or "").strip()
+    if not admin or not admin.lstrip("-").isdigit():
+        return False
+    bot_id = str(token or "").split(":")[0].strip()
+    if bot_id and admin == bot_id:
+        return False
+    return True
 
 
 def admin_buttons(order_id):
@@ -965,6 +978,9 @@ def main():
         return 1
     if not _owner_id():
         print(MSG_NO_OWNER_CHAT)
+        return 1
+    if not _valid_admin_id(_owner_id(), token):
+        print(MSG_BAD_ADMIN_ID)
         return 1
     register_commands(token)
     print(MSG_BOT_RUNNING.format(username="@" + username))

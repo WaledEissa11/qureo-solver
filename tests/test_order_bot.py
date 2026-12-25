@@ -1101,19 +1101,41 @@ class TestAdminButtons(unittest.TestCase):
         self.assertEqual(result, "")
         self.assertEqual(sent, [])
 
-    def test_startup_fails_loudly_without_the_owner_chat(self):
+    def _boot(self, admin):
+        """تشغيل main() بآي دي إدارة معيّن، من غير أي شبكة."""
+        token = "123456789:" + "A" * 35
         buf = io.StringIO()
-        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": "123456789:" + "A" * 35},
-                             clear=True), \
-                mock.patch.object(order_bot, "_owner_id", return_value=""), \
-                mock.patch.object(order_bot, "_cfg", return_value=("123456789:" + "A" * 35, "")), \
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": token,
+                                          "QUREO_TG_CHAT": admin}, clear=True), \
+                mock.patch.object(order_bot, "_cfg", return_value=(token, admin)), \
                 mock.patch.object(order_bot, "_api", return_value={
                     "ok": True, "result": {"username": "BahthLabEgBot"}}), \
+                mock.patch.object(order_bot, "register_commands", return_value=True), \
                 mock.patch.object(order_bot.threading, "Thread"), \
                 redirect_stdout(buf):
             code = order_bot.main()
+        return code, buf.getvalue()
+
+    def test_startup_fails_loudly_without_the_owner_chat(self):
+        code, out = self._boot("")
         self.assertEqual(code, 1)
-        self.assertIn(order_bot.MSG_NO_OWNER_CHAT, buf.getvalue())
+        self.assertIn(order_bot.MSG_NO_OWNER_CHAT, out)
+
+    def test_startup_refuses_a_non_numeric_admin_id(self):
+        for bad in ("abc", "sara", "77 7"):
+            code, out = self._boot(bad)
+            self.assertEqual(code, 1, bad)
+            self.assertIn(order_bot.MSG_BAD_ADMIN_ID, out, bad)
+
+    def test_startup_refuses_the_bots_own_id_as_admin(self):
+        code, out = self._boot("123456789")  # آي دي البوت من التوكن
+        self.assertEqual(code, 1)
+        self.assertIn(order_bot.MSG_BAD_ADMIN_ID, out)
+
+    def test_startup_accepts_the_real_owner_id(self):
+        code, out = self._boot("777")
+        self.assertEqual(code, 0, out)
+        self.assertIn("order_bot شغال كـ @BahthLabEgBot", out)
 
 
 class TestNoLinksAnywhere(unittest.TestCase):
