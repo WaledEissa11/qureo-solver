@@ -160,7 +160,9 @@ class TestOrderValidation(unittest.TestCase):
             self.assertEqual(order_bot.reply_for("/الغاء", chat=9), order_bot.MSG_CANCELLED)
             self.assertIsNone(order_bot._order_get(9))
             # اللي بعدها مش بيتحسب إجابة على سؤال قديم
-            self.assertEqual(order_bot.reply_for("01012345678", chat=9), order_bot.MSG_HINT)
+            with mock.patch.object(order_bot, "_notify_owner", return_value=True):
+                self.assertEqual(order_bot.reply_for("01012345678", chat=9),
+                                 order_bot.MSG_QUESTION_ACK)
 
     def test_cancel_without_an_order(self):
         with _env():
@@ -173,7 +175,9 @@ class TestOrderValidation(unittest.TestCase):
             order_bot._ORDERS["3"]["ts"] -= order_bot.ORDER_TTL_SECONDS + 1
             self.assertIsNone(order_bot._order_get(3))
             self.assertNotIn("3", order_bot._ORDERS)
-            self.assertEqual(order_bot.reply_for("أحمد", chat=3), order_bot.MSG_HINT)
+            with mock.patch.object(order_bot, "_notify_owner", return_value=True):
+                self.assertEqual(order_bot.reply_for("أحمد", chat=3),
+                                 order_bot.MSG_QUESTION_ACK)
 
 
 class TestEnvFileLoading(unittest.TestCase):
@@ -540,9 +544,11 @@ class TestServicesAndButtons(unittest.TestCase):
             self.assertEqual(st["step"], "phone")
             self.assertEqual(st["data"], before)
 
-    def test_unrelated_text_still_gets_the_hint(self):
-        with _env():
-            self.assertEqual(order_bot.reply_for("السلام عليكم", chat=63), order_bot.MSG_HINT)
+    def test_unrelated_text_goes_to_the_owner_with_an_ack(self):
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            self.assertEqual(order_bot.reply_for("السلام عليكم", chat=63),
+                             order_bot.MSG_QUESTION_ACK)
+        self.assertEqual(notify.call_count, 1)
 
     def test_welcome_and_buttons_go_out_in_one_message(self):
         """مفيش رسالة فاضية: النص والزراير في نفس النداء."""
@@ -620,10 +626,12 @@ class TestServicesAndButtons(unittest.TestCase):
             self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, text)
             self.assertNotIn("01", text, text)
 
-    def test_everything_else_still_gets_the_hint(self):
-        with _env():
-            for cmd in ("/site", "/stats", "/count", "/الموقع", "السلام عليكم", "/start2"):
+    def test_unknown_commands_get_the_hint_and_questions_get_the_ack(self):
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True):
+            for cmd in ("/site", "/stats", "/count", "/الموقع", "/start2"):
                 self.assertEqual(order_bot.reply_for(cmd, chat=82), order_bot.MSG_HINT, cmd)
+            self.assertEqual(order_bot.reply_for("السلام عليكم", chat=82),
+                             order_bot.MSG_QUESTION_ACK)
 
     def test_command_menu_is_registered_with_setmycommands(self):
         calls = []
@@ -831,7 +839,8 @@ class TestAutoReplies(unittest.TestCase):
     def test_payment_questions(self):
         for q in ("الدفع ازاي", "ادفع ازاي", "فودافون ولا كاش", "كاش؟"):
             self.assertEqual(self._ask(q), order_bot.MSG_AUTO_PAYMENT, q)
-        self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, order_bot.MSG_AUTO_PAYMENT)
+        self.assertEqual(order_bot.MSG_AUTO_PAYMENT.count(order_bot.VODAFONE_CASH_NUMBER), 1)
+        self.assertIn("فودافون كاش على", order_bot.MSG_AUTO_PAYMENT)
 
     def test_how_to_order_questions(self):
         for q in ("ازاي اطلب", "اطلب ازاي", "عايز بحث", "محتاج بحث"):
@@ -841,6 +850,66 @@ class TestAutoReplies(unittest.TestCase):
     def test_service_questions(self):
         for q in ("بتعملوا ايه", "الخدمة ايه", "بتنظموا ايه"):
             self.assertEqual(self._ask(q), order_bot.MSG_AUTO_SERVICE, q)
+
+    def test_his_two_misses_now_answer(self):
+        self.assertEqual(self._ask("انت بتعمل ايه"), order_bot.MSG_AUTO_SERVICE)
+        self.assertEqual(self._ask("الرقم"), order_bot.MSG_AUTO_PAYMENT)
+
+    def test_subjects_questions(self):
+        for q in ("المواد", "كام مادة", "كل المواد", "المواد الاربعة", "مادة"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_SUBJECTS, q)
+        self.assertIn("كل المواد", order_bot.MSG_AUTO_SUBJECTS)
+
+    def test_team_size_questions(self):
+        for q in ("كام طالب", "جماعي ولا فردي", "المجموعة", "عدد الطلاب", "فريق"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_TEAM, q)
+        self.assertIn("60", order_bot.MSG_AUTO_TEAM)
+        self.assertIn("300", order_bot.MSG_AUTO_TEAM)
+
+    def test_references_questions(self):
+        for q in ("المراجع", "عندكم مراجع؟", "المصادر", "مصادر", "مرجع"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_REFS, q)
+
+    def test_delivery_format_questions(self):
+        for q in ("شكل البحث ايه", "الملف", "PDF ولا وورد", "التسليم فين",
+                  "بيوصل ازاي"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_FORMAT, q)
+        self.assertIn("PDF", order_bot.MSG_AUTO_FORMAT)
+
+    def test_level_questions(self):
+        for q in ("بكالوريا", "ثانوي", "جامعة", "الصف", "اعدادي", "بتشتغلوا لاي صف"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_LEVEL, q)
+
+    def test_no_business_policy_is_invented(self):
+        """مفيش وعود بمراجعة أو استرداد أو خصم أو ضمان أو مدة غير 2-3 أيام."""
+        forbidden = ("استرداد", "استرجاع", "ضمان", "خصم", "مجانا", "مجانًا",
+                     "تعديلات", "مراجعة مجانية", "فلوسك")
+        replies = [reply for _n, _w, reply in order_bot.AUTO_REPLIES]
+        for reply in replies:
+            for word in forbidden:
+                self.assertNotIn(word, reply, reply)
+            for line in reply.split("\n"):
+                if "أيام" in line or "يوم" in line:
+                    self.assertEqual(reply, order_bot.MSG_AUTO_DURATION, reply)
+
+    def test_only_the_payment_answer_carries_the_number(self):
+        for name, _w, reply in order_bot.AUTO_REPLIES:
+            if name == "payment":
+                self.assertEqual(reply.count(order_bot.VODAFONE_CASH_NUMBER), 1)
+            else:
+                self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, reply, name)
+        # رسالة الشكر فيها سطر الدفع (اتوافق عليه قبل كده)، ومفيش حاجة تانية
+        thank = order_bot.thank_you({"service": "single", "price": "60", "name": "أ",
+                                     "phone": "01012345678", "students": 1,
+                                     "subject": "اللغة العربية"})
+        self.assertEqual(thank.count(order_bot.VODAFONE_CASH_NUMBER), 1)
+
+    def test_a_short_keyword_does_not_match_inside_another_word(self):
+        """«صف» مش جوه «وصف»: الرسالة بتروح لصاحب المشروع كسؤال، مش لرد المستوى."""
+        with mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            for q in ("وصف طويل", "صفقة"):
+                self.assertEqual(self._ask(q), order_bot.MSG_QUESTION_ACK, q)
+        self.assertEqual(notify.call_count, 2)
 
     def test_common_spelling_variants_still_match(self):
         # ة/ه و أ/ا و ى/ي
@@ -873,9 +942,40 @@ class TestAutoReplies(unittest.TestCase):
             self.assertEqual(order_bot._order_get(102)["step"], "students")
             self.assertEqual(order_bot.reply_for("كام يوم", chat=102), order_bot.MSG_BAD_COUNT)
 
-    def test_unrelated_messages_still_get_the_hint(self):
-        for q in ("السلام عليكم", "شكراً", "معلش سؤال"):
-            self.assertEqual(self._ask(q), order_bot.MSG_HINT, q)
+    def test_unknown_question_goes_to_the_owner_and_gets_an_ack(self):
+        with mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            out = self._ask("ينفع تستلموا البحث يوم الجمعة؟")
+        self.assertEqual(out, order_bot.MSG_QUESTION_ACK)
+        self.assertEqual(notify.call_count, 1)
+        notice = notify.call_args[0][0]
+        self.assertIn("❓ سؤال من طالب (مش طلب)", notice)
+        self.assertIn("السؤال: ينفع تستلموا البحث يوم الجمعة؟", notice)
+        self.assertIn("الشات: 100", notice)
+        self.assertIn("اليوزر: مفيش يوزر", notice)
+
+    def test_question_notice_carries_the_sender_identity(self):
+        with mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            with _env():
+                order_bot.reply_for("فيه خصم للفريق؟", chat=200,
+                                    username="sara", full_name="سارة أحمد")
+        notice = notify.call_args[0][0]
+        self.assertIn("السؤال: فيه خصم للفريق؟", notice)
+        self.assertIn("الاسم: سارة أحمد", notice)
+        self.assertIn("اليوزر: @sara", notice)
+        self.assertIn("الشات: 200", notice)
+
+    def test_policy_questions_route_to_the_owner_not_to_a_made_up_answer(self):
+        for q in ("ينفع تعدلوا بعد التسليم؟", "فيه استرداد للفلوس؟",
+                  "بتدوا ضمان؟", "فيه خصم؟", "ممكن تأجيل التسليم؟"):
+            with mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+                self.assertEqual(self._ask(q), order_bot.MSG_QUESTION_ACK, q)
+            self.assertEqual(notify.call_count, 1, q)
+
+    def test_noise_and_unknown_commands_still_get_the_hint(self):
+        with mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            for q in ("", "   ", "؟؟", "!!", "🙂", "/site", "/stats"):
+                self.assertEqual(self._ask(q), order_bot.MSG_HINT, q)
+        self.assertEqual(notify.call_count, 0, "التوجيه من غير إزعاج")
 
 
 class TestNoLinksAnywhere(unittest.TestCase):
@@ -944,9 +1044,9 @@ class TestOrderBotLeaksNothing(unittest.TestCase):
                 self.assertNotIn("ngrok", out)
 
     def test_plain_text_from_a_stranger_gets_no_site_details(self):
-        with _env():
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True):
             out = order_bot.reply_for("السلام عليكم", chat=43)
-        self.assertEqual(out, order_bot.MSG_HINT)
+        self.assertEqual(out, order_bot.MSG_QUESTION_ACK)
         self.assertNotIn("http", out)
 
 

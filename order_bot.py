@@ -107,18 +107,74 @@ MSG_HINT = "لطلب تنظيم بحث ابعت /طلب."
 MSG_AUTO_PRICE = ("بحث فردي (طالب واحد) بـ60 جنيه، وبحث جماعي (من 2 لـ5 طلاب) "
                   "بـ300 جنيه، وكل المواد بنفس السعر.")
 MSG_AUTO_DURATION = "التسليم من 2 لـ3 أيام."
-MSG_AUTO_PAYMENT = "الدفع فودافون كاش قبل بدء الشغل."
+MSG_AUTO_PAYMENT = "الدفع فودافون كاش على " + VODAFONE_CASH_NUMBER + " قبل بدء الشغل."
 MSG_AUTO_HOWTO = "ابعت /طلب واختار الخدمة."
 MSG_AUTO_SERVICE = "بننظم البحث ونظبط المراجع والتنسيق والتسليم."
+MSG_AUTO_SUBJECTS = "كل المواد الـ4 بنفس السعر، مفيش فرق بين مادة ومادة."
+MSG_AUTO_TEAM = "فردي لطالب واحد بـ60 جنيه، وجماعي من 2 لـ5 طلاب بـ300 جنيه."
+MSG_AUTO_REFS = "بنجيب مراجع حقيقية ونتأكد إنها موجودة، وبتتكتب في آخر البحث."
+MSG_AUTO_FORMAT = "بيوصلك ملف PDF منسق فيه عنوان وجداول ومراجع."
+MSG_AUTO_LEVEL = "بنشتغل لطلاب البكالوريا والثانوي."
+MSG_QUESTION_ACK = "سؤالك وصل، هنرد عليك في أقرب وقت."
+
+
+def question_notice(chat, text, username="", full_name=""):
+    """إشعار صاحب المشروع بسؤال مش معروف — واضح إنه سؤال مش طلب."""
+    user = ("@" + str(username)) if username else "مفيش يوزر"
+    return "\n".join([
+        "❓ سؤال من طالب (مش طلب)",
+        "السؤال: " + " ".join(str(text or "").split()),
+        "الاسم: " + (" ".join(str(full_name or "").split()) or "مفيش اسم"),
+        "اليوزر: " + user,
+        "",
+        "الشات: " + str(chat),
+        "الوقت: " + time.strftime("%Y-%m-%d %H:%M"),
+    ])
+
+
+# أي سؤال عن سياسة (تعديل، استرداد، ضمان، خصم، تأجيل) بيروح لصاحب المشروع:
+# مفيش إجابة بتوعد بحاجة هو مقلش عليها.
+_POLICY_WORDS = ("تعديل", "تعدل", "مراجعة", "استرداد", "استرجاع", "ضمان",
+                 "خصم", "مجانا", "مجانًا", "تأجيل", "تاجيل", "فلوسي", "فلوسى")
+
+
+def is_policy_question(text):
+    folded = _fold(text)
+    return any(_fold(w) in folded for w in _POLICY_WORDS)
+
+
+def is_noise(text):
+    """فاضي أو رموز/إيموجي/أرقام بس: دول بس اللي بيرجعوا للتوجيه."""
+    folded = _fold(text)
+    if not folded:
+        return True
+    words = folded.split()
+    return len(words) == 1 and len(words[0]) <= 2
 
 # (اسم المجموعة، الكلمات، الرد). المطابقة بتاخد أطول كلمة مطابقة، فـ«كام يوم»
 # بتغلب «كام» اللي في مجموعة السعر.
 AUTO_REPLIES = (
-    ("price", ("بكام", "السعر", "سعر", "كام"), MSG_AUTO_PRICE),
-    ("duration", ("كام يوم", "المدة", "امتى", "تسليم", "هيتسلم"), MSG_AUTO_DURATION),
-    ("payment", ("الدفع", "ادفع", "فودافون", "كاش"), MSG_AUTO_PAYMENT),
-    ("howto", ("ازاي اطلب", "اطلب ازاي", "عايز بحث", "محتاج بحث"), MSG_AUTO_HOWTO),
-    ("service", ("بتعملوا ايه", "الخدمة", "بتنظموا ايه"), MSG_AUTO_SERVICE),
+    ("price", ("بكام", "السعر", "سعر", "كام", "التكلفة", "تكلفة", "فلوس"),
+     MSG_AUTO_PRICE),
+    ("duration", ("كام يوم", "المدة", "مده", "امتى", "تسليم", "هيتسلم", "وقت"),
+     MSG_AUTO_DURATION),
+    ("payment", ("الدفع", "ادفع", "فودافون", "كاش", "الرقم", "طريقة الدفع"),
+     MSG_AUTO_PAYMENT),
+    ("howto", ("ازاي اطلب", "اطلب ازاي", "عايز بحث", "محتاج بحث", "الطلب",
+               "احجز", "الحجز"), MSG_AUTO_HOWTO),
+    ("service", ("بتعمل ايه", "بتعملوا ايه", "بتقدموا ايه", "بتنظموا ايه",
+                 "الخدمة", "خدمتكم", "خدمة", "ايه ده", "بتعمل", "بتقدموا"),
+     MSG_AUTO_SERVICE),
+    ("subjects", ("المواد", "مادة", "كام مادة", "كل المواد", "المواد الاربعة",
+                  "مواد"), MSG_AUTO_SUBJECTS),
+    ("team", ("كام طالب", "جماعي", "فردي", "المجموعة", "عدد الطلاب", "فريق"),
+     MSG_AUTO_TEAM),
+    ("references", ("المراجع", "مرجع", "مراجع", "المصادر", "مصادر", "مصدر"),
+     MSG_AUTO_REFS),
+    ("format", ("شكل البحث", "الملف", "pdf", "التسليم فين", "بيوصل ازاي", "ملف",
+                "وورد", "word"), MSG_AUTO_FORMAT),
+    ("level", ("بكالوريا", "ثانوي", "جامعة", "الصف", "صف", "اعدادي"),
+     MSG_AUTO_LEVEL),
 )
 
 # رسايل التوكن. البوت هو اللي بيطلب التوكن بنفسه عشان مفيش شل ولا quoting.
@@ -535,9 +591,13 @@ _AR_FOLD = str.maketrans({
 _AR_TASHKEEL = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
 
 
+_AR_PUNCT = "؟،؛٬۔٪\"\u060c\u061b\u061f"
+
+
 def _fold(text):
-    """تطبيع عربي: الهمزات والألف والياء والتاء المربوطة والحركات."""
-    text = _AR_TASHKEEL.sub("", str(text or ""))
+    """تطبيع عربي: الهمزات والألف والياء والتاء المربوطة والحركات والعلامات."""
+    text = str(text or "").translate({ord(c): " " for c in _AR_PUNCT})
+    text = _AR_TASHKEEL.sub("", text)
     text = text.translate(_AR_FOLD).lower()
     text = re.sub(r"[^\w\s\u0600-\u06FF]", " ", text)
     return " ".join(text.split())
@@ -556,7 +616,13 @@ def auto_reply(text):
     for _name, words, reply in AUTO_REPLIES:
         for word in words:
             key = _fold(word)
-            if key and key in folded and len(key) > best_len:
+            if not key:
+                continue
+            # الكلمة لازم تيجي كلمة كاملة؛ والعبارات الطويلة بتتطابق جوه النص
+            hit = bool(re.search(r"(?:^|\s)" + re.escape(key) + r"(?:\s|$)", folded))
+            if not hit and len(key) >= 4:
+                hit = key in folded
+            if hit and len(key) > best_len:
                 best_len, best_reply = len(key), reply
     return best_reply
 
@@ -599,10 +665,20 @@ def reply_for(txt, chat=None, username="", full_name=""):
 
     # مفيش طلب شغال: لو سؤال متكرر بنجاوب عليه، وإلا التوجيه.
     # (الأوامر اتعالجت فوق، والطلب الشغال بياخد الرسالة كإجابة ومش بيوصل هنا.)
+    if is_policy_question(t):
+        # سؤال سياسة: مفيش إجابة جاهزة، بيروح لصاحب المشروع
+        _notify_owner(question_notice(chat, t, username=username, full_name=full_name))
+        return MSG_QUESTION_ACK
+
     auto = auto_reply(t)
     if auto:
         return auto
-    return MSG_HINT
+    if is_noise(t) or t.startswith("/"):
+        # فاضي/رموز، أو أمر مش معروف: التوجيه بس، من غير إزعاج لصاحب المشروع
+        return MSG_HINT
+    # سؤال مش معروف: مبنخترعش إجابة — بيوصل لصاحب المشروع والطالب بيطمن.
+    _notify_owner(question_notice(chat, t, username=username, full_name=full_name))
+    return MSG_QUESTION_ACK
 
 
 # ---------------------------------------------------------------- تيليجرام
