@@ -31,10 +31,17 @@ class TestResearchPayloadValidation(unittest.TestCase):
         self.assertEqual(r.status_code, 400)
         self.assertIn("عنوان", r.get_json()["error"])
 
-    def test_single_name_rejected(self):
-        r = self.post({"title": "عنوان", "team": "وليد"})
+    def test_single_name_accepted(self):
+        # فريق من طالب واحد مسموح — الحد الأدنى بقى 1
+        with mock.patch("app.tm.start_research_tasks", return_value=["task-1"]) as start:
+            r = self.post({"title": "عنوان", "team": "وليد"})
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(start.call_args[0][0][0]["team"], "وليد")
+
+    def test_no_names_rejected(self):
+        r = self.post({"title": "عنوان", "team": "   "})
         self.assertEqual(r.status_code, 400)
-        self.assertIn("اسمين", r.get_json()["error"])
+        self.assertIn("اسم واحد", r.get_json()["error"])
 
     def test_six_names_rejected(self):
         r = self.post({"title": "عنوان", "team": "a, b, c, d, e, f"})
