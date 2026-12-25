@@ -403,7 +403,7 @@ class TestStartupIdentity(unittest.TestCase):
             lambda url, timeout=None: (_ for _ in ()).throw(
                 order_bot.urllib.error.URLError("name resolution failed")))
         self.assertEqual(code, 1)
-        self.assertIn("name resolution failed", out)
+        self.assertIn("مفيش اتصال", out)
         self.assertNotIn(self.TOKEN, out)
         self.assertNotIn("order_bot شغال", out)
         thread.assert_not_called()
@@ -460,7 +460,7 @@ class TestStartupIdentity(unittest.TestCase):
         sleep.assert_called_with(5)
         out = buf.getvalue()
         self.assertEqual(out.count(order_bot.MSG_BOT_NETWORK.split("(")[0]), 1, out)
-        self.assertIn("network is down", out)
+        self.assertIn("مفيش اتصال", out)
 
 
 class TestServicesAndButtons(unittest.TestCase):
@@ -478,6 +478,7 @@ class TestServicesAndButtons(unittest.TestCase):
             "اختر الخدمة المناسبة لطلب بحثك:\n\n"
             "1. بحث فردي (طالب واحد) — 60 جنيه\n"
             "2. بحث جماعي لكل المواد (من 2 إلى 5 طلاب) — 300 جنيه\n\n"
+            "ملحوظة: البحث يتم عمله على جميع المواد الـ4.\n\n"
             "اضغط على زر \"طلب بحث جديد\" بالأسفل لإرسال بياناتك."))
         self.assertEqual(order_bot.BTN_SINGLE, "بحث فردي — 60 جنيه")
         self.assertEqual(order_bot.BTN_GROUP, "بحث جماعي — 300 جنيه")
@@ -542,6 +543,130 @@ class TestServicesAndButtons(unittest.TestCase):
     def test_unrelated_text_still_gets_the_hint(self):
         with _env():
             self.assertEqual(order_bot.reply_for("السلام عليكم", chat=63), order_bot.MSG_HINT)
+
+    def test_welcome_and_buttons_go_out_in_one_message(self):
+        """مفيش رسالة فاضية: النص والزراير في نفس النداء."""
+        payloads = []
+
+        def fake_urlopen(req, timeout=None):
+            payloads.append(json.loads(req.data.decode()))
+            return _FakeResponse(b'{"ok":true}')
+
+        with _env(), mock.patch.object(order_bot.urllib.request, "urlopen",
+                                       side_effect=fake_urlopen):
+            order_bot._send("tok", 70, order_bot.welcome_text("سارة"),
+                            order_bot.welcome_buttons())
+        self.assertEqual(len(payloads), 1, payloads)
+        self.assertEqual(payloads[0]["text"], order_bot.welcome_text("سارة"))
+        self.assertEqual(payloads[0]["reply_markup"]["inline_keyboard"],
+                         order_bot.welcome_buttons())
+
+    def test_empty_message_is_never_sent(self):
+        calls = []
+        with _env(), mock.patch.object(order_bot.urllib.request, "urlopen",
+                                       side_effect=lambda *a, **k: calls.append(a)):
+            order_bot._send("tok", 71, "")
+            order_bot._send("tok", 71, "   ", order_bot.welcome_buttons())
+        self.assertEqual(calls, [], "رسالة فاضية لازم تتحجب خالص")
+
+    def test_start_sends_exactly_one_non_empty_message(self):
+        sent = []
+        queue = [("/start", "sara", "سارة")]
+
+        def fake_urlopen(url, timeout=None):
+            if not queue:
+                raise KeyboardInterrupt
+            text, user, name = queue.pop(0)
+            return _FakeResponse(json.dumps({"result": [{
+                "update_id": 1,
+                "message": {"chat": {"id": 72}, "text": text,
+                            "from": {"username": user, "first_name": name}}}]}).encode())
+
+        def fake_send(token, chat, text, buttons=None):
+            sent.append((text, buttons))
+
+        with _env(), \
+                mock.patch.object(order_bot.urllib.request, "urlopen", side_effect=fake_urlopen), \
+                mock.patch.object(order_bot, "_send", side_effect=fake_send):
+            try:
+                order_bot._loop()
+            except KeyboardInterrupt:
+                pass
+        self.assertEqual(len(sent), 1, sent)
+        text, buttons = sent[0]
+        self.assertTrue(text.strip(), "مفيش نص فاضي")
+        self.assertEqual(text, order_bot.welcome_text("سارة"))
+        self.assertEqual(buttons, order_bot.welcome_buttons())
+
+    def test_help_pricing_and_about_answer_with_his_exact_text(self):
+        with _env():
+            self.assertEqual(order_bot.reply_for("/help", chat=81), (
+                "البوت ده لاستقبال طلبات تنظيم البحث.\n"
+                "ابعت /طلب، اختار الخدمة، وهنسألك اسمك ورقمك والمادة.\n"
+                "لو عندك سؤال، ابعت رسالة وهنرد عليك."))
+            self.assertEqual(order_bot.reply_for("/pricing", chat=81), (
+                "الأسعار:\n"
+                "• بحث فردي (طالب واحد) — 60 جنيه\n"
+                "• بحث جماعي (من 2 لـ5 طلاب) — 300 جنيه\n"
+                "التسليم: من 2 لـ3 أيام."))
+            self.assertEqual(order_bot.reply_for("/about", chat=81), (
+                "BahthLab — منصة لتنظيم الأبحاث العلمية.\n"
+                "بنسلّم بحث منظم بالمراجع، من 2 لـ3 أيام.\n"
+                "الدفع فودافون كاش قبل بدء الشغل."))
+
+    def test_help_pricing_about_have_no_phone_number(self):
+        for text in (order_bot.MSG_HELP, order_bot.MSG_PRICING, order_bot.MSG_ABOUT):
+            self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, text)
+            self.assertNotIn("01", text, text)
+
+    def test_everything_else_still_gets_the_hint(self):
+        with _env():
+            for cmd in ("/site", "/stats", "/count", "/الموقع", "السلام عليكم", "/start2"):
+                self.assertEqual(order_bot.reply_for(cmd, chat=82), order_bot.MSG_HINT, cmd)
+
+    def test_command_menu_is_registered_with_setmycommands(self):
+        calls = []
+
+        def fake_api(token, method, params=None, timeout=40):
+            calls.append((method, params))
+            return {"ok": True}
+
+        with mock.patch.object(order_bot, "_api", side_effect=fake_api):
+            self.assertTrue(order_bot.register_commands("tok"))
+        self.assertEqual(len(calls), 1, calls)
+        method, params = calls[0]
+        self.assertEqual(method, "setMyCommands")
+        sent = json.loads(params["commands"])
+        self.assertEqual(sent, order_bot.BOT_COMMANDS)
+        self.assertEqual([c["command"] for c in sent],
+                         ["start", "طلب", "help", "pricing", "about"])
+        self.assertEqual([c["description"] for c in sent],
+                         ["بدء وحجز بحث جديد", "طلب بحث", "شرح طريقة الطلب والأسعار",
+                          "الباقات ومدة التسليم", "معلومات عن المنصة والدفع"])
+
+    def test_menu_falls_back_to_names_telegram_accepts(self):
+        """تيليجرام بيرفض أسماء عربية: لازم المنيو مايفضلش فاضي."""
+        calls = []
+
+        def fake_api(token, method, params=None, timeout=40):
+            calls.append(json.loads(params["commands"]))
+            if len(calls) == 1:
+                raise RuntimeError("Bad Request: command is invalid")
+            return {"ok": True}
+
+        with mock.patch.object(order_bot, "_api", side_effect=fake_api):
+            self.assertTrue(order_bot.register_commands("tok"))
+        self.assertEqual(len(calls), 2)
+        self.assertIn("طلب", [c["command"] for c in calls[0]])
+        self.assertEqual([c["command"] for c in calls[1]],
+                         ["start", "help", "pricing", "about"])
+        self.assertEqual([c["description"] for c in calls[1]],
+                         ["بدء وحجز بحث جديد", "شرح طريقة الطلب والأسعار",
+                          "الباقات ومدة التسليم", "معلومات عن المنصة والدفع"])
+
+    def test_command_menu_failure_does_not_stop_the_bot(self):
+        with mock.patch.object(order_bot, "_api", side_effect=RuntimeError("boom")):
+            self.assertFalse(order_bot.register_commands("tok"))
 
     def test_each_button_starts_its_own_flow(self):
         cases = (("single", "60", "بحث فردي (طالب واحد)"),
@@ -677,6 +802,54 @@ class TestServicesAndButtons(unittest.TestCase):
                 self.assertNotIn("📥", msg, "الشكل القديم اتشال")
 
 
+class TestNoLinksAnywhere(unittest.TestCase):
+    """قاعدة صاحب المشروع: البوت مبيخرجش منه أي رابط لأي حد، في أي رسالة."""
+
+    MARKERS = ("http", "ngrok", "www.", ".com", ".org", ".net", ".io", ".dev",
+               ".app", ".site", ".xyz", "bit.ly")
+
+    def _all_texts(self):
+        texts = []
+        for name in dir(order_bot):
+            if name.startswith("MSG_") and isinstance(getattr(order_bot, name), str):
+                texts.append(getattr(order_bot, name))
+        data = {"service": "group", "price": "300", "name": "منى حسن",
+                "phone": "01012345678", "students": 3, "subject": "اللغة العربية"}
+        texts += [
+            order_bot.welcome_text("منى"),
+            order_bot.thank_you(data),
+            order_bot._order_text(555, data, username="s2", full_name="منى حسن"),
+            order_bot._order_text(555, data, username="", full_name=""),
+            order_bot.MSG_BOT_RUNNING.format(username="@BahthLabEgBot"),
+        ]
+        hostile = ("HTTPSConnectionPool(host='api.telegram.org', port=443): Max retries "
+                   "exceeded with url: /bot123/getMe https://abc.ngrok.io/x www.site.com")
+        for msg in (order_bot.MSG_BOT_NETWORK, order_bot.MSG_BOT_NO_CONNECTION):
+            texts.append(msg.format(reason=order_bot._safe_reason(
+                Exception(hostile), "123")))
+        order_bot._ORDERS.clear()
+        for cmd in ("/start", "/طلب", "/order", "/help", "/pricing", "/about",
+                    "/الغاء", "/cancel", "/site", "/stats", "السلام عليكم", ""):
+            texts.append(order_bot.reply_for(cmd, chat=90, full_name="سارة"))
+        order_bot._ORDERS.clear()
+        return texts
+
+    def test_no_reply_contains_a_link_or_a_domain(self):
+        for text in self._all_texts():
+            low = str(text).lower()
+            for marker in self.MARKERS:
+                self.assertNotIn(marker, low, "رابط في رسالة: " + str(text)[:120])
+
+    def test_error_reasons_are_scrubbed(self):
+        hostile = ("HTTPSConnectionPool(host='api.telegram.org', port=443): url: "
+                   "/botSECRET/getMe https://abc.ngrok.io/x")
+        reason = order_bot._safe_reason(order_bot.urllib.error.URLError(hostile), "SECRET")
+        self.assertNotIn("http", reason.lower())
+        self.assertNotIn("telegram.org", reason)
+        self.assertNotIn("ngrok", reason)
+        self.assertNotIn("SECRET", reason)
+
+
 class TestOrderBotLeaksNothing(unittest.TestCase):
     def setUp(self):
         order_bot._ORDERS.clear()
@@ -688,7 +861,7 @@ class TestOrderBotLeaksNothing(unittest.TestCase):
 
     def test_admin_commands_get_only_the_order_hint(self):
         with _env():
-            for cmd in ("/site", "/stats", "/help", "/count", "/الموقع"):
+            for cmd in ("/site", "/stats", "/count", "/الموقع"):
                 out = order_bot.reply_for(cmd, chat=42)
                 self.assertEqual(out, order_bot.MSG_HINT, cmd)
                 self.assertNotIn("http", out)

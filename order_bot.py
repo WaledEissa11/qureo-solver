@@ -19,6 +19,7 @@ import getpass
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -48,6 +49,7 @@ MSG_START = (
     "اختر الخدمة المناسبة لطلب بحثك:\n\n"
     "1. بحث فردي (طالب واحد) — 60 جنيه\n"
     "2. بحث جماعي لكل المواد (من 2 إلى 5 طلاب) — 300 جنيه\n\n"
+    "ملحوظة: البحث يتم عمله على جميع المواد الـ4.\n\n"
     "اضغط على زر \"طلب بحث جديد\" بالأسفل لإرسال بياناتك."
 )
 
@@ -133,6 +135,35 @@ MSG_BOT_NETWORK = (
 
 START_COMMANDS = ("/طلب", "/order", "/start")
 CANCEL_COMMANDS = ("/الغاء", "/cancel")
+HELP_COMMANDS = ("/help",)
+PRICING_COMMANDS = ("/pricing",)
+ABOUT_COMMANDS = ("/about",)
+
+MSG_HELP = (
+    "البوت ده لاستقبال طلبات تنظيم البحث.\n"
+    "ابعت /طلب، اختار الخدمة، وهنسألك اسمك ورقمك والمادة.\n"
+    "لو عندك سؤال، ابعت رسالة وهنرد عليك."
+)
+MSG_PRICING = (
+    "الأسعار:\n"
+    "• بحث فردي (طالب واحد) — 60 جنيه\n"
+    "• بحث جماعي (من 2 لـ5 طلاب) — 300 جنيه\n"
+    "التسليم: من 2 لـ3 أيام."
+)
+MSG_ABOUT = (
+    "BahthLab — منصة لتنظيم الأبحاث العلمية.\n"
+    "بنسلّم بحث منظم بالمراجع، من 2 لـ3 أيام.\n"
+    "الدفع فودافون كاش قبل بدء الشغل."
+)
+
+# قايمة الأوامر اللي بتظهر في منيو تيليجرام (setMyCommands).
+BOT_COMMANDS = [
+    {"command": "start", "description": "بدء وحجز بحث جديد"},
+    {"command": "طلب", "description": "طلب بحث"},
+    {"command": "help", "description": "شرح طريقة الطلب والأسعار"},
+    {"command": "pricing", "description": "الباقات ومدة التسليم"},
+    {"command": "about", "description": "معلومات عن المنصة والدفع"},
+]
 
 # خطوات الطلب بقت في SERVICES: لكل خدمة خطواتها بالترتيب.
 _STEPS = ("name", "phone", "students", "subject")
@@ -270,6 +301,14 @@ def _cfg():
 
 
 def _send(token, chat, text, buttons=None):
+    """رسالة واحدة: النص والزراير في نفس النداء.
+
+    رسالة فاضية ممنوعة خالص — لو مفيش نص مش بنبعت حاجة، عشان مفيش بالون
+    فاضي يطلع للطالب.
+    """
+    text = str(text or "")
+    if not text.strip():
+        return
     payload = {"chat_id": chat, "text": text, "disable_web_page_preview": True}
     if buttons:
         payload["reply_markup"] = {"inline_keyboard": buttons}
@@ -488,6 +527,15 @@ def reply_for(txt, chat=None, username="", full_name=""):
         _order_reset(chat)
         return welcome_text(full_name, username)
 
+    if low in HELP_COMMANDS:
+        return MSG_HELP
+
+    if low in PRICING_COMMANDS:
+        return MSG_PRICING
+
+    if low in ABOUT_COMMANDS:
+        return MSG_ABOUT
+
     if low in CANCEL_COMMANDS:
         had = _order_get(chat) is not None
         _order_reset(chat)
@@ -510,11 +558,22 @@ class BotTokenError(Exception):
 
 
 def _safe_reason(exc, token=""):
-    """نص الغلط من غير التوكن، عشان عمره ما يتطبع أو يتلوج."""
-    text = ("%s: %s" % (type(exc).__name__, exc)).strip()
-    if token:
-        text = text.replace(token, "***")
-    return text
+    """سبب قصير بالعربي، من غير أي رابط أو دومين أو توكن.
+
+    رسايل الشبكة بتحتوي العنوان اللي فشل (زي api.telegram.org) والمسار اللي
+    فيه التوكن، والقاعدة إن البوت مبيخرجش منه أي رابط لأي حد — حتى في رسالة
+    غلط. فبنحوّل نوع الغلط لسبب مفهوم بدل ما نطبع نصه.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        return "تيليجرام رفض الطلب (كود %s)" % getattr(exc, "code", "?")
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "انتهت المهلة"
+    name = type(exc).__name__.lower()
+    if "ssl" in name or "certificate" in name:
+        return "مشكلة في شهادة الأمان"
+    if any(k in name for k in ("url", "connection", "gaierror", "socket", "resolve")):
+        return "مفيش اتصال"
+    return "خطأ غير متوقع"
 
 
 def _api(token, method, params=None, timeout=40):
@@ -632,6 +691,35 @@ def _loop():
             time.sleep(5)
 
 
+_COMMAND_NAME_RE = re.compile(r"^[a-z0-9_]{1,62}$")
+
+
+def _menu_payload(commands):
+    return {"commands": json.dumps(commands, ensure_ascii=False)}
+
+
+def register_commands(token):
+    """بيسجّل منيو الأوامر في تيليجرام. أفضل جهد: فشله مش بيوقف البوت.
+
+    تيليجرام بيقبل أسماء أوامر إنجليزي صغير وأرقام و_ بس. لو رفض القايمة
+    كاملة (زي أمر عربي)، بنسجّل اللي تيليجرام بيقبله بدل ما المنيو يفضل فاضي.
+    """
+    try:
+        _api(token, "setMyCommands", _menu_payload(BOT_COMMANDS), timeout=20)
+        return True
+    except Exception:
+        pass
+    safe = [c for c in BOT_COMMANDS
+            if _COMMAND_NAME_RE.match(str(c.get("command") or ""))]
+    if not safe:
+        return False
+    try:
+        _api(token, "setMyCommands", _menu_payload(safe), timeout=20)
+        return True
+    except Exception:
+        return False
+
+
 def main():
     """التشغيل: يتأكد من التوكن، يطبّع هوية البوت، ويفضل شغال.
 
@@ -650,6 +738,7 @@ def main():
     except Exception as e:
         print(MSG_BOT_NO_CONNECTION.format(reason=_safe_reason(e, token)))
         return 1
+    register_commands(token)
     print(MSG_BOT_RUNNING.format(username="@" + username))
     threading.Thread(target=_loop, daemon=True).start()
     return 0
