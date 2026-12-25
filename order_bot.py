@@ -22,6 +22,8 @@ import re
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -81,6 +83,20 @@ MSG_TOKEN_SAVE_FAILED = (
     "اتأكد من صلاحيات الملف (أو من إن البيت عندك بيتكتب فيه) وجرّب تاني."
 )
 MSG_TOKEN_GAVE_UP = "مفيش توكن صالح، البوت مش هيشتغل."
+
+# رسايل التشغيل: هوية البوت، وتوكن غلط، ومشكلة شبكة.
+MSG_BOT_RUNNING = "order_bot شغال كـ {username}"
+MSG_BOT_WRONG_TOKEN = (
+    "التوكن ده مش صح أو اتلغى، وتيليجرام رافض البوت. "
+    "هات توكن جديد من @BotFather وشغّله تاني."
+)
+MSG_BOT_NO_CONNECTION = (
+    "مش قادر أوصل لتيليجرام عشان أتأكد من التوكن ({reason}). "
+    "البوت مش هيشتغل."
+)
+MSG_BOT_NETWORK = (
+    "مش قادر أوصل لتيليجرام دلوقتي ({reason}). بحاول تاني كل 5 ثواني."
+)
 
 START_COMMANDS = ("/طلب", "/order")
 CANCEL_COMMANDS = ("/الغاء", "/cancel")
@@ -391,17 +407,74 @@ def reply_for(txt, chat=None, username="", full_name=""):
     return MSG_HINT
 
 
+# ---------------------------------------------------------------- تيليجرام
+
+
+class BotTokenError(Exception):
+    """تيليجرام رفض التوكن (401/404 أو ok=false)."""
+
+
+def _safe_reason(exc, token=""):
+    """نص الغلط من غير التوكن، عشان عمره ما يتطبع أو يتلوج."""
+    text = ("%s: %s" % (type(exc).__name__, exc)).strip()
+    if token:
+        text = text.replace(token, "***")
+    return text
+
+
+def _api(token, method, params=None, timeout=40):
+    """نداء لـ Bot API. بيرمي BotTokenError لو تيليجرام رفض التوكن."""
+    url = "https://api.telegram.org/bot" + token + "/" + method
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    try:
+        raw = urllib.request.urlopen(url, timeout=timeout).read().decode()
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 404):
+            raise BotTokenError("HTTP %d" % e.code)
+        raise
+    res = json.loads(raw)
+    if res.get("ok", True) is False and res.get("error_code") in (401, 404):
+        raise BotTokenError("error_code %s" % res.get("error_code"))
+    return res
+
+
+def bot_identity(token):
+    """@username البوت من getMe. بيرمي BotTokenError لو التوكن مش مقبول."""
+    res = _api(token, "getMe", timeout=20)
+    if res.get("ok", True) is False:
+        raise BotTokenError("ok=false")
+    username = str(((res.get("result") or {}).get("username")) or "").strip()
+    if not username:
+        raise BotTokenError("no username in getMe")
+    return username
+
+
+def _get_updates(token, offset, timeout=40):
+    """getUpdates. بيرمي BotTokenError لو التوكن مرفوض (401/404)."""
+    url = ("https://api.telegram.org/bot" + token +
+           "/getUpdates?timeout=25&offset=" + str(offset))
+    try:
+        return json.loads(urllib.request.urlopen(url, timeout=timeout).read().decode())
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 404):
+            raise BotTokenError("HTTP %d" % e.code)
+        raise
+
+
 def _loop():
     token, _ = _cfg()
     if not token:
         return
     offset = 0
+    said_network = False
     while True:
         try:
-            url = ("https://api.telegram.org/bot" + token +
-                   "/getUpdates?timeout=25&offset=" + str(offset))
-            raw = urllib.request.urlopen(url, timeout=40).read().decode()
-            res = json.loads(raw)
+            res = _get_updates(token, offset)
+            if res.get("ok", True) is False:
+                print(MSG_BOT_WRONG_TOKEN)
+                return
+            said_network = False
             for u in res.get("result", []):
                 offset = int(u.get("update_id", 0)) + 1
                 msg = u.get("message") or u.get("edited_message") or {}
@@ -420,23 +493,47 @@ def _loop():
                         _send(token, chat, out)
                 except Exception:
                     pass
-        except Exception:
+        except BotTokenError:
+            print(MSG_BOT_WRONG_TOKEN)
+            return
+        except Exception as e:
+            if not said_network:
+                print(MSG_BOT_NETWORK.format(reason=_safe_reason(e, token)))
+                said_network = True
             time.sleep(5)
 
 
-def start():
+def main():
+    """التشغيل: يتأكد من التوكن، يطبّع هوية البوت، ويفضل شغال.
+
+    بيرجّع كود الخروج: 0 لو البوت بدأ، و1 لو مفيش توكن صالح أو تيليجرام
+    رفض التوكن أو مفيش اتصال — بدل ما يفضل ساكت وميشتغلش.
+    """
     load_env_file()
-    if not ensure_token():
-        return False
+    token = ensure_token()
+    if not token:
+        return 1
+    try:
+        username = bot_identity(token)
+    except BotTokenError:
+        print(MSG_BOT_WRONG_TOKEN)
+        return 1
+    except Exception as e:
+        print(MSG_BOT_NO_CONNECTION.format(reason=_safe_reason(e, token)))
+        return 1
+    print(MSG_BOT_RUNNING.format(username="@" + username))
     threading.Thread(target=_loop, daemon=True).start()
-    return True
+    return 0
+
+
+def start():
+    """للاستيراد: بترجع True لو البوت بدأ فعلاً."""
+    return main() == 0
 
 
 if __name__ == "__main__":
-    load_env_file()
-    if not ensure_token():
-        sys.exit(1)
-    start()
-    print("order_bot شغال.")
+    code = main()
+    if code:
+        sys.exit(code)
     while True:
         time.sleep(3600)

@@ -312,6 +312,136 @@ class TestTokenPrompt(unittest.TestCase):
             self.assertFalse(order_bot._valid_token(bad), bad)
 
 
+class TestStartupIdentity(unittest.TestCase):
+    """البوت لازم يقول هو شغال كإيه، وميتسكتش لو التوكن غلط أو مفيش اتصال."""
+
+    TOKEN = "123456789:" + "A" * 35
+
+    def _getme(self, username="BahthLabEgBot"):
+        return _FakeResponse(json.dumps(
+            {"ok": True, "result": {"id": 1, "username": username,
+                                     "first_name": "BahthLab"}}).encode())
+
+    def _http_error(self, code):
+        return order_bot.urllib.error.HTTPError(
+            "https://api.telegram.org/bot" + self.TOKEN + "/getMe", code,
+            "Unauthorized", None, io.BytesIO(b'{"ok":false}'))
+
+    def _run_main(self, urlopen_side_effect):
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": self.TOKEN}, clear=True), \
+                mock.patch.object(order_bot.urllib.request, "urlopen",
+                                  side_effect=urlopen_side_effect), \
+                mock.patch.object(order_bot.threading, "Thread") as thread, \
+                redirect_stdout(buf):
+            code = order_bot.main()
+        return code, buf.getvalue(), thread
+
+    # ------------------------------------------------------ سطر الهوية
+
+    def test_identity_line_shows_the_bot_username(self):
+        urls = []
+
+        def fake(url, timeout=None):
+            urls.append(url)
+            return self._getme()
+
+        code, out, thread = self._run_main(fake)
+        self.assertEqual(code, 0)
+        self.assertIn("order_bot شغال كـ @BahthLabEgBot", out)
+        self.assertTrue(any("/getMe" in u for u in urls), urls)
+        self.assertNotIn(self.TOKEN, out)
+        thread.assert_called_once()
+
+    def test_identity_line_uses_the_real_username(self):
+        code, out, _ = self._run_main(lambda url, timeout=None: self._getme("BahthLabEgBot"))
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), order_bot.MSG_BOT_RUNNING.format(
+            username="@BahthLabEgBot"))
+
+    # ------------------------------------------------------ توكن غلط عند البدء
+
+    def test_rejected_token_on_startup_exits_nonzero(self):
+        code, out, thread = self._run_main(lambda url, timeout=None: (_ for _ in ()).throw(self._http_error(401)))
+        self.assertEqual(code, 1)
+        self.assertIn(order_bot.MSG_BOT_WRONG_TOKEN, out)
+        self.assertNotIn(self.TOKEN, out)
+        self.assertNotIn("order_bot شغال", out)
+        thread.assert_not_called()
+
+    def test_telegram_ok_false_on_getme_exits_nonzero(self):
+        payload = _FakeResponse(json.dumps(
+            {"ok": False, "error_code": 404, "description": "Not Found"}).encode())
+        code, out, thread = self._run_main(lambda url, timeout=None: payload)
+        self.assertEqual(code, 1)
+        self.assertIn(order_bot.MSG_BOT_WRONG_TOKEN, out)
+        thread.assert_not_called()
+
+    def test_no_connection_on_startup_exits_nonzero(self):
+        code, out, thread = self._run_main(
+            lambda url, timeout=None: (_ for _ in ()).throw(
+                order_bot.urllib.error.URLError("name resolution failed")))
+        self.assertEqual(code, 1)
+        self.assertIn("name resolution failed", out)
+        self.assertNotIn(self.TOKEN, out)
+        self.assertNotIn("order_bot شغال", out)
+        thread.assert_not_called()
+
+    # ------------------------------------------------------ اللوب بعد البدء
+
+    def test_loop_stops_on_a_revoked_token(self):
+        buf = io.StringIO()
+        calls = []
+
+        def fake(url, timeout=None):
+            calls.append(url)
+            raise self._http_error(401)
+
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": self.TOKEN}, clear=True), \
+                mock.patch.object(order_bot.urllib.request, "urlopen", side_effect=fake), \
+                mock.patch.object(order_bot.time, "sleep",
+                                  side_effect=AssertionError("مش المفروض يفضل يحاول")), \
+                redirect_stdout(buf):
+            order_bot._loop()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertIn(order_bot.MSG_BOT_WRONG_TOKEN, buf.getvalue())
+        self.assertNotIn(self.TOKEN, buf.getvalue())
+
+    def test_loop_stops_when_telegram_says_ok_false(self):
+        payload = _FakeResponse(json.dumps(
+            {"ok": False, "error_code": 401, "description": "Unauthorized"}).encode())
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": self.TOKEN}, clear=True), \
+                mock.patch.object(order_bot.urllib.request, "urlopen", return_value=payload), \
+                mock.patch.object(order_bot.time, "sleep",
+                                  side_effect=AssertionError("مش المفروض يفضل يحاول")), \
+                redirect_stdout(buf):
+            order_bot._loop()
+        self.assertIn(order_bot.MSG_BOT_WRONG_TOKEN, buf.getvalue())
+
+    def test_loop_keeps_retrying_on_a_network_error_and_says_it_once(self):
+        buf = io.StringIO()
+        calls = []
+
+        def fake(url, timeout=None):
+            calls.append(url)
+            if len(calls) == 1:
+                raise order_bot.urllib.error.URLError("network is down")
+            raise KeyboardInterrupt
+
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": self.TOKEN}, clear=True), \
+                mock.patch.object(order_bot.urllib.request, "urlopen", side_effect=fake), \
+                mock.patch.object(order_bot.time, "sleep") as sleep, \
+                redirect_stdout(buf):
+            with self.assertRaises(KeyboardInterrupt):
+                order_bot._loop()
+        self.assertEqual(len(calls), 2, calls)
+        sleep.assert_called_with(5)
+        out = buf.getvalue()
+        self.assertEqual(out.count(order_bot.MSG_BOT_NETWORK.split("(")[0]), 1, out)
+        self.assertIn("network is down", out)
+
+
 class TestOrderBotLeaksNothing(unittest.TestCase):
     def setUp(self):
         order_bot._ORDERS.clear()
