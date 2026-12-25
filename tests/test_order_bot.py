@@ -608,6 +608,7 @@ class TestServicesAndButtons(unittest.TestCase):
                 "الأسعار:\n"
                 "• بحث فردي (طالب واحد) — 60 جنيه\n"
                 "• بحث جماعي (من 2 لـ5 طلاب) — 300 جنيه\n"
+                "• الأسعار دي لكل المواد\n"
                 "التسليم: من 2 لـ3 أيام."))
             self.assertEqual(order_bot.reply_for("/about", chat=81), (
                 "BahthLab — منصة لتنظيم الأبحاث العلمية.\n"
