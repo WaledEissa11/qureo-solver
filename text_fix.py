@@ -79,6 +79,9 @@ _ALLOWED_LATIN = {
     "GDP", "GNP", "CPI", "HDI", "FDI", "ISO", "USD", "EGP", "EUR", "GBP",
     "U.S.", "U.K.", "U.N.", "Dr.", "Mr.", "Mrs.", "Prof.",
     "Excel", "PowerPoint", "OneDrive", "Word", "Windows", "macOS", "Linux",
+    # أسماء دوال رياضية بتفضل زي ما هي في نص عادي
+    "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "lim",
+    "max", "min", "det", "mod", "gcd",
 }
 
 _LATIN_TOKEN = re.compile(r"\b[A-Za-z][A-Za-z0-9._\-]*\b")
@@ -100,7 +103,10 @@ def _strip_stray_english(text):
         token = match.group(0)
         if token in _ALLOWED_LATIN:
             return token
-        if len(token) == 1 and token.isupper():
+        # حرف واحد مش «كلمة إنجليزية دخيلة»: ده متغير في معادلة (x, y) أو
+        # أول حرف في اسم. قبل كده كان الحروف الكبيرة بس هي اللي بتتحفظ،
+        # فمتغيرات المعادلات كانت بتتمسح والـPDF يطلع $$( ,) = $$.
+        if len(token) == 1 and token.isalpha():
             return token
         removed += 1
         return ""

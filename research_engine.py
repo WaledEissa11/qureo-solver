@@ -80,6 +80,14 @@ MIN_PRACTICAL_WORDS = 180
 # المهمة عند 66% عشان يوصل لرقم مش مطلوب أصلاً.
 TARGET_TOTAL_MIN = 3000
 MAX_EXPAND_ROUNDS = 3
+# طالب واحد: مفيش زمايل يوزّعوا عليهم الفرق، فالهدف أكبر وبيتقسم على فقرات
+# أكتر. الفقرة اللي الموديل بيكتبها فعليًا ~180-220 كلمة مهما اتطلب منه
+# أكتر، فطلب 6 فقرات × 350 كلمة بيرجّع ~1000 كلمة والبحث بيخلص تحت الحد.
+SINGLE_STUDENT_EXPAND_ROUNDS = 6
+SINGLE_STUDENT_MARGIN = 250
+SINGLE_STUDENT_TARGET_MAX = 2600
+WORDS_PER_PARAGRAPH = 220
+MAX_STUDENT_PARAGRAPHS = 14
 PER_STUDENT_TARGET_MAX = 1300
 SHARED_WORDS_ESTIMATE = 1200
 
@@ -87,9 +95,23 @@ SHARED_WORDS_ESTIMATE = 1200
 
 _SCIENCE_KEYS = ("فيزياء", "كيمياء", "أحياء", "جيولوجيا", "علوم", "physics", "chemistry", "biology", "geology", "science")
 
+# مواد فيها معادلات: العلوم + الرياضيات. قاعدة الرموز بتتضاف للمواد دي بس.
+_MATH_KEYS = ("رياضيات", "رياضة", "جبر", "هندسة", "حساب", "إحصاء", "احصاء",
+              "تفاضل", "تكامل", "math", "algebra", "geometry", "calculus", "statistics")
+
+# المعادلات بتتكتب نص عادي: مفيش LaTeX، مفيش $، مفيش \، مفيش {}.
+_NOTATION_RULE = """قاعدة كتابة الرموز (إلزامية): اكتب أي معادلة أو رمز رياضي بنص عادي أو رموز يونيكود مباشرة (× ÷ ≤ ≥ ≠ ≈ ± ² ³ √ π)، مثال: «س² + 2س = 15» أو «x² + 2x = 15». ممنوع تمامًا LaTeX أو علامة $ أو الشرطة المائلة العكسية أو الأقواس {}."""
+
+
 def _is_science_subject(subject):
     s = str(subject or "").strip().lower()
     return any(k in s for k in _SCIENCE_KEYS)
+
+
+def _is_math_subject(subject):
+    """مادة فيها معادلات: علوم أو رياضيات."""
+    s = str(subject or "").strip().lower()
+    return _is_science_subject(subject) or any(k in s for k in _MATH_KEYS)
 
 
 
@@ -354,7 +376,9 @@ class ResearchEngine:
 
         variation = int(state.get("variation_index") or 0)
         _vhint = self._variation_hint(variation)
-        total_steps = 1 + len(team) + MAX_EXPAND_ROUNDS
+        _max_rounds = (MAX_EXPAND_ROUNDS if len(team) > 1
+                       else SINGLE_STUDENT_EXPAND_ROUNDS)
+        total_steps = 1 + len(team) + _max_rounds
         cur = 0
         emit(cur, total_steps, "بدء إعداد الهيكل العام...")
 
@@ -430,6 +454,7 @@ class ResearchEngine:
                 + _practical_data
             )
 
+        _notation = _NOTATION_RULE if _is_math_subject(subject) else ""
         _is_en = str(lang or "").strip().lower().startswith("en")
         _ministry_line = ("Ministry of Education and Technical Education" if _is_en
                           else "وزارة التربية والتعليم والتعليم الفني")
@@ -487,6 +512,7 @@ class ResearchEngine:
 - استخدم أمثلة محلية (مصر) نوعية بدون أرقام إحصائية.
 
 {_sci_block}
+{_notation}
 
 قواعد المراجع (صارمة جدًا — ممنوع الفبركة):
 - 3-6 مراجع حقيقية موجودة فعلًا بصيغة APA 7.
@@ -569,7 +595,7 @@ class ResearchEngine:
                    + self._words(master.get("conclusion"))
                    + self._words(master.get("practical_application")))
         _n = max(1, len(team))
-        PER_STUDENT_TARGET = self._per_student_target(len(team))
+        PER_STUDENT_TARGET = self._per_student_target(len(team), shared_words=_shared)
         _indiv = sum(self._count_sec_words(sec) for sec in indiv)
         master["word_budget"] = {"shared": _shared, "individual": _indiv,
                                  "total": _shared + _indiv,
@@ -582,8 +608,8 @@ class ResearchEngine:
                          for s in indiv],
         }
 
-        attempts = MAX_EXPAND_ROUNDS if state.get("expand_done") else 0
-        while attempts < MAX_EXPAND_ROUNDS:
+        attempts = _max_rounds if state.get("expand_done") else 0
+        while attempts < _max_rounds:
             total_words = count_total_words(master)
             if total_words >= TARGET_TOTAL_MIN:
                 break
@@ -605,7 +631,7 @@ class ResearchEngine:
 
             attempts += 1
             before_total = total_words
-            emit(cur, total_steps, f"إجمالي الكلمات {total_words} < {TARGET_TOTAL_MIN} — توسيع تلقائي ({attempts}/{MAX_EXPAND_ROUNDS})...")
+            emit(cur, total_steps, f"إجمالي الكلمات {total_words} < {TARGET_TOTAL_MIN} — توسيع تلقائي ({attempts}/{_max_rounds})...")
 
             quota_exhausted = False
             for idx, sec in enumerate(master.get("individual_research") or []):
@@ -613,7 +639,9 @@ class ResearchEngine:
                 if sw < PER_STUDENT_TARGET:
                     emit(cur, total_steps, f"توسيع البحث الفردي: {sec.get('student_name', '')} ({sw} كلمة)...")
                     try:
-                        new_sec = self._expand_individual(title, subject, lang, sec, PER_STUDENT_TARGET)
+                        new_sec = self._expand_individual(title, subject, lang, sec,
+                                                          PER_STUDENT_TARGET,
+                                                          single=(len(team) == 1))
                         if new_sec and self._count_sec_words(new_sec) > sw:
                             master["individual_research"][idx] = new_sec
                     except QuotaExhausted:
@@ -813,7 +841,19 @@ class ResearchEngine:
         # عنوان القسم لازم يبقى عنوان البحث الكامل، مش سؤال تاني كتبه الموديل
         for _sec in master.get("individual_research") or []:
             _sec["heading"] = title
-        master["text_fix_changes"] = fix_paper_lists(master)
+        # ---- رياضيات: أي LaTeX يتحوّل لنص عادي قبل أي تصليح تاني ----
+        # الموديل بيكتب المعادلات بـ$$...$$ و\frac، ومفيش حاجة كانت بتحوّلها،
+        # وفحص «الكلمات الإنجليزية الدخيلة» كان بيمسح المتغيرات اللاتينية
+        # جوه المعادلة فيفضل $$( ,) = $$ بأرقام بس.
+        try:
+            import math_plain as _mp
+            _math_changes = _mp.plain_math_document(master)
+            if _math_changes:
+                warnings.append("اتحوّلت معادلات مكتوبة بـLaTeX لنص عادي قبل التصدير.")
+        except Exception as _e:
+            _math_changes = 0
+            warnings.append(f"تعذر تحويل رموز LaTeX ({_e}) — راجع المعادلات قبل التسليم.")
+        master["text_fix_changes"] = _math_changes + fix_paper_lists(master)
         try:
             # بيمسح كل كلمة لاتينية مش في القايمة المسموحة، وده في بحث إنجليزي
             # معناه مسح البحث نفسه. فبيتخطى الإنجليزي.
@@ -828,6 +868,7 @@ class ResearchEngine:
             master["text_fix_changes"] += _n4(master)
         except Exception:
             pass
+
         # ---- مراجعة نهائية: موديل بيقرا البحث كله ويصلّح قبل التسليم ----
         # التوليد لوحده بيسيب جمل واثقة مش مدعومة، وأرقام مش من المصادر.
         # القاعدة: المراجعة تصلّح ولا تخترع — ممنوع تضيف مرجع أو تغيّر رقم.
@@ -893,6 +934,22 @@ class ResearchEngine:
             if not _new or self._count_sec_words(_new) <= _cw:
                 break
             master["individual_research"][_i] = _new
+        # ---- حارس أخير قبل التصدير ----
+        # أي معادلة اتكتبت بعد تصليحات النص (التوسيع الإضافي بعد المراجعة)
+        # بتتحوّل هنا كمان، وأي $ أو أمر LaTeX أو {} فاضل بيتشال — الـPDF
+        # بيطبع النص زي ما هو، فمفيش فرصة تانية بعده.
+        try:
+            import math_plain as _mp
+            _late = _mp.plain_math_document(master)
+            if _late:
+                master["text_fix_changes"] = master.get("text_fix_changes", 0) + _late
+                warnings.append("اتحوّلت معادلات متأخرة مكتوبة بـLaTeX لنص عادي قبل التصدير.")
+            _left = _mp.strip_leftovers_document(master)
+            if _left:
+                master["text_fix_changes"] = master.get("text_fix_changes", 0) + _left
+                warnings.append(f"اتشالت {_left} علامة LaTeX متبقية من النص قبل التصدير.")
+        except Exception:
+            pass
         master["word_count_estimate"] = count_total_words(master)
         master["per_student_word_counts"] = [self._count_sec_words(s)
                                              for s in master.get("individual_research") or []]
@@ -1030,15 +1087,35 @@ class ResearchEngine:
             w += self._words(k)
         return w
 
-    def _per_student_target(self, n_team):
-        """هدف كلمات لكل طالب يضمن إن الإجمالي يعدّي 3000 من أول مرة."""
+    def _per_student_target(self, n_team, shared_words=None):
+        """هدف كلمات لكل طالب يضمن إن الإجمالي يعدّي 3000 من أول مرة.
+
+        فرق 2-6 بتستخدم نفس الحساب القديم بالحرف. الطالب الواحد بس هو اللي
+        بياخد هدفه من الأقسام المشتركة اللي اتكتبت فعلًا، مش من تقدير ثابت.
+        """
         n = max(1, int(n_team))
+        if n == 1:
+            shared = (SHARED_WORDS_ESTIMATE if shared_words is None
+                      else max(0, int(shared_words)))
+            need = TARGET_TOTAL_MIN + SINGLE_STUDENT_MARGIN - shared
+            return max(MIN_STUDENT_WORDS, min(SINGLE_STUDENT_TARGET_MAX, need))
         need = TARGET_TOTAL_MIN + 200 - SHARED_WORDS_ESTIMATE
-        # طالب واحد: مفيش زمايل يتوزع عليهم الفرق، فالسقف العادي (1300) بيسيب
-        # البحث تحت 3000 كلمة. بنرفعه لاحتياج البحث كله؛ الفرق بيظهر مع
-        # فريق من طالب واحد بس.
-        cap = PER_STUDENT_TARGET_MAX if n > 1 else max(PER_STUDENT_TARGET_MAX, need)
-        return min(cap, max(MIN_STUDENT_WORDS, -(-need // n)))
+        return min(PER_STUDENT_TARGET_MAX, max(MIN_STUDENT_WORDS, -(-need // n)))
+
+    def _para_plan(self, target_words, single=False):
+        """عدد الفقرات وحجم الفقرة لهدف كلمات معيّن.
+
+        فرق 2-6 بتاخد نفس الحساب القديم بالحرف. الطالب الواحد بس هو اللي
+        بيتقسم هدفه على فقرات أكتر، لأن طلب فقرة 350 كلمة بيرجّع فقرة
+        عادية (~180-220) والبحث بيخلص قصير.
+        """
+        t = max(1, int(target_words or 0))
+        if not single:
+            paras = 4 if t <= 850 else 6
+            return paras, max(160, int(t / paras) + 20)
+        paras = max(6, min(MAX_STUDENT_PARAGRAPHS,
+                           int(round(t / float(WORDS_PER_PARAGRAPH)))))
+        return paras, max(160, int(round(t / float(paras))) + 10)
 
     def _variation_hint(self, variation):
         """إرشاد التنويع: كل نسخة تأخذ زاوية تحليلية مختلفة."""
@@ -1072,8 +1149,7 @@ class ResearchEngine:
 
     def _generate_individual(self, title, subject, lang, student, question, idx, target_words=None, variation=0, total_students=None):
         _t = int(target_words or (MIN_STUDENT_WORDS + 70))
-        _paras = 4 if _t <= 850 else 6
-        _per = max(160, int(_t / _paras) + 20)
+        _paras, _per = self._para_plan(_t, single=(total_students == 1))
         _para_example = ",".join(f'"فقرة {k}..."' for k in range(1, _paras + 1))
         _iv = self._variation_hint(variation)
         _angle_hint = self._student_angle_hint(idx, total_students)
@@ -1086,6 +1162,8 @@ class ResearchEngine:
                 "ركّز على التطبيقات الحياتية والصناعية والبيئية للظاهرة",
             ]
             _science_angle = "⚠️ زاوية علمية إلزامية: " + _sci_angles[(idx - 1) % 4]
+        if _is_math_subject(subject):
+            _science_angle += ("\n" if _science_angle else "") + _NOTATION_RULE
         prompt = f"""اكتب البحث الفردي للطالب رقم {idx} في مشروع البكالوريا المصرية.
 المشروع: {title} | المادة: {subject} | اللغة: {lang}
 الطالب: {student} | سؤاله الفرعي: {question}{getattr(self, "_refs_block", "")}{_iv}{_angle_hint}{subject_guidance.guidance_for(subject, lang)}
@@ -1129,18 +1207,22 @@ class ResearchEngine:
             sec["executed_part"] = "الجزء المنفذ من البحث"
         return sec
 
-    def _expand_individual(self, title, subject, lang, sec, target_words=None):
+    def _expand_individual(self, title, subject, lang, sec, target_words=None, single=False):
         student = sec.get("student_name", "")
         question = sec.get("question", "")
         existing = " ".join(sec.get("paragraphs") or []) + " " + " ".join(sec.get("key_points") or [])
         _t = int(target_words or 650)
         _t2 = _t + 150
+        _paras, _per = self._para_plan(_t, single=single)
+        # فرق 2-6 بتفضل على «5-6 فقرات» زي ما هي.
+        _shape = (f"{_paras} فقرات، كل فقرة {_per}-{_per + 30} كلمة"
+                  if single else "5-6 فقرات")
         prompt = f"""لدينا بحث فردي للطالب {student} في مشروع البكالوريا ({title}) لمادة {subject} باللغة {lang}.{subject_guidance.guidance_for(subject, lang)}
 السؤال الفرعي: {question}
 النص الحالي ({self._words(existing)} كلمة):
 {existing}
 
-المطلوب: إعادة كتابة البحث الفردي وتوسيعه ليصبح {_t}-{_t2} كلمة فعلياً (5-6 فقرات) مع 5 نقاط أساسية.
+المطلوب: إعادة كتابة البحث الفردي وتوسيعه ليصبح {_t}-{_t2} كلمة فعلياً ({_shape}) مع 5 نقاط أساسية.
 أرجع JSON فقط:
 {{"student_name":"{student}","question":"{question}","heading":"{sec.get('heading', 'عنوان البحث الفردي')}","paragraphs":["فقرة 1...","فقرة 2...","فقرة 3...","فقرة 4..."],"key_points":["نقطة 1","نقطة 2","نقطة 3","نقطة 4"]}}"""
         new_sec = self._call(prompt, 4000, ["student_name", "paragraphs", "key_points"])
