@@ -89,10 +89,31 @@ def find_fabricated_claims(text):
 
 
 def strip_fabricated_sentences(text):
-    """يشيل الجمل اللي فيها ادعاء نتائج، ويرجّع (النص النضيف، عدد المحذوف)."""
-    parts = [x for x in re.split(r"(?<=[.!؟])\s+", str(text or "")) if x.strip()]
-    kept = [x for x in parts if not find_fabricated_claims(x)]
-    return " ".join(kept).strip(), len(parts) - len(kept)
+    """يشيل الجمل اللي فيها ادعاء نتائج، ويرجّع (النص النضيف، عدد المحذوف).
+
+    بيشتغل سطر سطر: القسم اللي جاي فيه خطوات مرقمة أو نقاط أو صفوف جدول لازم
+    يفضل محتفظ بشكله. قبل كده كان بيلزق كل حاجة في فقرة واحدة، والقسم اللي
+    فيه 10 خطوات كان بيطلع كتلة نص واحدة بشرطات.
+    """
+    removed = 0
+    out = []
+    for line in str(text or "").splitlines():
+        if not line.strip():
+            out.append("")
+            continue
+        parts = [x for x in re.split(r"(?<=[.!؟])\s+", line) if x.strip()]
+        kept = [x for x in parts if not find_fabricated_claims(x)]
+        removed += len(parts) - len(kept)
+        if kept:
+            out.append(" ".join(kept))
+    cleaned = []
+    for line in out:
+        if line == "" and (not cleaned or cleaned[-1] == ""):
+            continue
+        cleaned.append(line)
+    while cleaned and cleaned[-1] == "":
+        cleaned.pop()
+    return "\n".join(cleaned).strip(), removed
 
 
 def check_fake_references(master):

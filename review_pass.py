@@ -287,26 +287,33 @@ def enforce_citations(data):
     removed, total, kept_secs = [], 0, []
 
     for key, label, txt in sections(data):
-        keep = []
-        for sent in _SENT_SPLIT.split(txt):
-            s = sent.strip()
-            if not s:
+        # سطر سطر: الخطوات المرقمة والنقاط وصفوف الجداول لازم تفضل زي ما هي
+        kept_lines = []
+        for line in str(txt or "").splitlines():
+            if not line.strip():
+                kept_lines.append("")
                 continue
-            total += 1
-            parens = [p for p in re.findall(r"\(([^()]{2,120})\)", _norm_digits(s))
-                      if re.search(r"\d{4}", p)]
-            if not parens:
-                keep.append(s)
-                continue
-            # "معروف حمزة (2025)" الإحالة فيها خارج القوس، فبنختبر الجملة كلها
-            if any(_cited(s, n, y) for n, y in known):
-                keep.append(s)
-                continue
-            if len(s.split()) <= 12 and s.rstrip().endswith(("\u061f", "?")):
-                keep.append(re.sub(r"\s*\([^()]*\d{4}[^()]*\)", "", s).strip())
-                continue
-            removed.append({"section": label, "sentence": s, "citations": parens})
-        kept_secs.append((key, " ".join(keep)))
+            keep = []
+            for sent in _SENT_SPLIT.split(line):
+                s = sent.strip()
+                if not s:
+                    continue
+                total += 1
+                parens = [p for p in re.findall(r"\(([^()]{2,120})\)", _norm_digits(s))
+                          if re.search(r"\d{4}", p)]
+                if not parens:
+                    keep.append(s)
+                    continue
+                # "معروف حمزة (2025)" الإحالة فيها خارج القوس، فبنختبر الجملة كلها
+                if any(_cited(s, n, y) for n, y in known):
+                    keep.append(s)
+                    continue
+                if len(s.split()) <= 12 and s.rstrip().endswith(("\u061f", "?")):
+                    keep.append(re.sub(r"\s*\([^()]*\d{4}[^()]*\)", "", s).strip())
+                    continue
+                removed.append({"section": label, "sentence": s, "citations": parens})
+            kept_lines.append(" ".join(keep))
+        kept_secs.append((key, "\n".join(kept_lines).strip()))
 
     if total and len(removed) / total > _MAX_DROP_RATIO:
         return {"applied": False, "removed": removed,
