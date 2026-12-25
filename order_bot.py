@@ -43,13 +43,27 @@ OWNER_NUMBERS = ("01011309881", "01067267160")
 
 # ---------------------------------------------------------------- الرسايل
 
+# الترحيب بالحرف اللي واليد كتبه. {name} = الاسم الأول من تيليجرام.
 MSG_START = (
-    "أهلاً بيك في BahthLab 👑\n"
-    "بنظّم البحث: الهيكل والمقدمة والخلاصة والمراجع والتنسيق النهائي. "
-    "مش بنكتب البحث بدالك.\n"
-    "السعر: 300 جنيه لفريق لحد 5 طلاب.\n\n"
-    "ابعت اسمك عشان نبدأ."
+    "أهلاً بك\n"
+    "مرحباً {name}، يسعدنا وجودك معنا. اختر ما تحتاجه من الأزرار.\n\n"
+    "اختر الخدمة المناسبة لطلب بحثك:\n\n"
+    "1. بحث فردي (طالب واحد) — 60 جنيه\n"
+    "2. بحث جماعي لكل المواد (من 2 إلى 5 طلاب) — 300 جنيه\n\n"
+    "اضغط على زر \"طلب بحث جديد\" بالأسفل لإرسال بياناتك."
 )
+
+# زرارين الخدمة تحت الترحيب. السعر واحد لكل المواد.
+BTN_SINGLE = "بحث فردي — 60 جنيه"
+BTN_GROUP = "بحث جماعي — 300 جنيه"
+
+SERVICES = {
+    "single": {"label": "بحث فردي (طالب واحد)", "price": "60", "students": 1,
+               "steps": ("name", "phone", "subject")},
+    "group": {"label": "بحث جماعي (من 2 إلى 5 طلاب)", "price": "300", "students": None,
+              "steps": ("name", "phone", "students", "subject")},
+}
+DEFAULT_SERVICE = "group"
 MSG_ASK_NAME = "ابعت اسمك عشان نكمل."
 MSG_ASK_PHONE = "ابعت رقم الموبايل بتاعك (مثال: 01012345678)."
 MSG_BAD_PHONE = "الرقم ده مش شكله رقم موبايل. ابعته تاني بالشكل ده: 01012345678."
@@ -236,9 +250,11 @@ def _cfg():
     return token, chat
 
 
-def _send(token, chat, text):
-    data = json.dumps({"chat_id": chat, "text": text,
-                       "disable_web_page_preview": True}).encode()
+def _send(token, chat, text, buttons=None):
+    payload = {"chat_id": chat, "text": text, "disable_web_page_preview": True}
+    if buttons:
+        payload["reply_markup"] = {"inline_keyboard": buttons}
+    data = json.dumps(payload).encode()
     req = urllib.request.Request(
         "https://api.telegram.org/bot" + token + "/sendMessage",
         data=data, headers={"Content-Type": "application/json"})
@@ -278,8 +294,21 @@ def _order_reset(chat):
     _ORDERS.pop(str(chat), None)
 
 
-def _order_start(chat):
-    _ORDERS[str(chat)] = {"step": "name", "data": {}, "ts": time.time()}
+def _service_of(st):
+    """(اسم الخدمة، بياناتها) من حالة الطلب."""
+    name = str(((st or {}).get("data") or {}).get("service") or DEFAULT_SERVICE)
+    return name, SERVICES.get(name) or SERVICES[DEFAULT_SERVICE]
+
+
+def _order_start(chat, service=DEFAULT_SERVICE):
+    """بيبدأ طلب خدمة معيّنة ويسجّل الخدمة وسعرها من أول لحظة."""
+    name = service if service in SERVICES else DEFAULT_SERVICE
+    svc = SERVICES[name]
+    _ORDERS[str(chat)] = {
+        "step": svc["steps"][0],
+        "data": {"service": name, "service_label": svc["label"], "price": svc["price"]},
+        "ts": time.time(),
+    }
 
 
 def _digits_only(text):
@@ -323,8 +352,12 @@ def _order_text(chat, data, username="", full_name=""):
     name = (full_name or "").strip()
     if name:
         who += " " + name
+    service = str(data.get("service_label") or SERVICES[DEFAULT_SERVICE]["label"])
+    price = str(data.get("price") or SERVICES[DEFAULT_SERVICE]["price"])
     return (
         "📥 طلب جديد\n\n"
+        "الخدمة: " + service + "\n"
+        "السعر: " + price + " جنيه\n"
         "الاسم: " + str(data.get("name") or "") + "\n"
         "الموبايل: " + str(data.get("phone") or "") + "\n"
         "عدد الطلاب: " + str(data.get("students") or "") + "\n"
@@ -336,6 +369,32 @@ def _order_text(chat, data, username="", full_name=""):
 
 
 # ---------------------------------------------------------------- المحادثة
+
+
+def _first_name(full_name="", username=""):
+    """الاسم الأول من تيليجرام، وإلا اليوزر، وإلا كلمة محايدة."""
+    name = " ".join(str(full_name or "").split())
+    if name:
+        return name.split()[0]
+    return ("@" + str(username)) if username else "بك"
+
+
+def welcome_text(full_name="", username=""):
+    """نص الترحيب اللي واليد كتبه، بالاسم الأول."""
+    return MSG_START.format(name=_first_name(full_name, username))
+
+
+def welcome_buttons():
+    """زرارين الخدمة تحت الترحيب."""
+    return [[{"text": BTN_SINGLE, "callback_data": "svc:single"}],
+            [{"text": BTN_GROUP, "callback_data": "svc:group"}]]
+
+
+def buttons_for(txt):
+    """الأزرار اللي تتبعت مع الرد، أو None."""
+    if str(txt or "").strip().lower() in START_COMMANDS:
+        return welcome_buttons()
+    return None
 
 
 def _answer(chat, st, text, username="", full_name=""):
@@ -351,17 +410,26 @@ def _answer(chat, st, text, username="", full_name=""):
         st["step"] = "phone"
         return MSG_ASK_PHONE
 
+    _name, svc = _service_of(st)
+    steps = list(svc["steps"])
+
     if step == "phone":
         phone = clean_phone(text)
         if not phone:
             return MSG_BAD_PHONE
         data["phone"] = phone
-        st["step"] = "students"
-        return MSG_ASK_COUNT
+        if "students" in steps:
+            st["step"] = "students"
+            return MSG_ASK_COUNT
+        # بحث فردي: العدد ثابت 1 ومفيش سؤال عنه
+        data["students"] = 1
+        st["step"] = "subject"
+        return MSG_ASK_SUBJECT
 
     if step == "students":
         n = clean_count(text)
-        if not n:
+        # البحث الجماعي من 2 لـ 5: 1 و6 مش مقبولين
+        if not n or n < 2:
             return MSG_BAD_COUNT
         data["students"] = n
         st["step"] = "subject"
@@ -372,6 +440,8 @@ def _answer(chat, st, text, username="", full_name=""):
         if not subject:
             return MSG_BAD_SUBJECT
         data["subject"] = subject
+        if not data.get("students"):
+            data["students"] = int(svc["students"] or 1)
         _order_reset(chat)
         _notify_owner(_order_text(chat, data, username=username, full_name=full_name))
         return MSG_DONE
@@ -390,8 +460,9 @@ def reply_for(txt, chat=None, username="", full_name=""):
     low = t.lower()
 
     if low in START_COMMANDS:
-        _order_start(chat)
-        return MSG_START
+        # الترحيب الأول، والخدمة بتتحدد لما يدوس على الزر
+        _order_reset(chat)
+        return welcome_text(full_name, username)
 
     if low in CANCEL_COMMANDS:
         had = _order_get(chat) is not None
@@ -462,6 +533,33 @@ def _get_updates(token, offset, timeout=40):
         raise
 
 
+def _answer_callback(token, callback_id):
+    """بيقول لتيليجرام إن الزرار اتداس (بيمنع اللودينج في التطبيق)."""
+    if not callback_id:
+        return
+    try:
+        _api(token, "answerCallbackQuery", {"callback_query_id": callback_id}, timeout=15)
+    except Exception:
+        pass
+
+
+def handle_callback(token, cb, send=None):
+    """زر خدمة اتداس: بنسجّل الخدمة وسعرها ونبدأ الأسئلة. بيرجّع السؤال الأول."""
+    cb = cb or {}
+    data = str(cb.get("data") or "")
+    chat = ((cb.get("message") or {}).get("chat") or {}).get("id")
+    if not chat or not data.startswith("svc:"):
+        return ""
+    service = data.split(":", 1)[1]
+    if service not in SERVICES:
+        return ""
+    _answer_callback(token, cb.get("id"))
+    _order_start(chat, service)
+    first = MSG_ASK_NAME
+    (send or _send)(token, chat, first)
+    return first
+
+
 def _loop():
     token, _ = _cfg()
     if not token:
@@ -477,6 +575,13 @@ def _loop():
             said_network = False
             for u in res.get("result", []):
                 offset = int(u.get("update_id", 0)) + 1
+                cb = u.get("callback_query")
+                if cb:
+                    try:
+                        handle_callback(token, cb)
+                    except Exception:
+                        pass
+                    continue
                 msg = u.get("message") or u.get("edited_message") or {}
                 chat = (msg.get("chat") or {}).get("id")
                 txt = (msg.get("text") or "").strip()
@@ -490,7 +595,7 @@ def _loop():
                                         p for p in (sender.get("first_name"),
                                                     sender.get("last_name")) if p))
                     if out:
-                        _send(token, chat, out)
+                        _send(token, chat, out, buttons_for(txt))
                 except Exception:
                     pass
         except BotTokenError:
