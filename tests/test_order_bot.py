@@ -1087,14 +1087,56 @@ class TestAdminButtons(unittest.TestCase):
         self._press(order_id, "paid")
         result, sent = self._press(order_id, "delivered")
         self.assertEqual(result, "delivered")
-        self.assertEqual(len(sent), 1, "مفيش رسالة طالب للتسليم، بس تأكيد لصاحب المشروع")
-        self.assertIn("اتقفل", sent[0][2])
+        student = [c for c in sent if str(c[1]) == "555"]
+        self.assertEqual(len(student), 1, sent)
+        self.assertEqual(student[0][2], order_bot.MSG_STUDENT_DELIVERED)
+        owner = [c for c in sent if str(c[1]) == self.OWNER]
+        self.assertEqual(len(owner), 1)
+        self.assertIn("اتقفل", owner[0][2])
         self.assertEqual(order_bot._ORDER_STATES[order_id]["state"], "delivered")
         # مفيش رجوع: مرفوض بعد التسليم أو دفع تاني
         for action in ("paid", "rejected", "delivered"):
             result, sent = self._press(order_id, action)
             self.assertEqual(result, "", action)
             self.assertEqual(sent, [], action)
+
+    def test_order_state_survives_a_restart(self):
+        path = os.path.join(tempfile.mkdtemp(), "state.json")
+        with mock.patch.object(order_bot, "ORDER_STATE_PATH", path):
+            order_id, _ = self._order()
+            self._press(order_id, "paid")
+            self.assertTrue(os.path.exists(path))
+            saved = json.load(open(path, encoding="utf-8"))
+            self.assertEqual(saved[order_id]["state"], "paid")
+
+            # إعادة تشغيل: بنمسح اللي في الذاكرة ونحمّل من نفس الملف
+            order_bot._ORDER_STATES.clear()
+            order_bot._ORDER_COUNTER[0] = 0
+            self.assertEqual(order_bot.load_order_states(path), 1)
+            self.assertEqual(order_bot._ORDER_STATES[order_id]["state"], "paid")
+
+            # الضغطة المتكررة بعد إعادة التشغيل لسه مبيعملش حاجة
+            result, sent = self._press(order_id, "paid")
+            self.assertEqual(result, "")
+            self.assertEqual(sent, [])
+
+            # والأوردر الجديد بياخد رقم جديد مش مكرر
+            self.assertNotEqual(order_bot._new_order_id(), order_id)
+
+    def test_a_corrupt_state_file_does_not_stop_the_bot(self):
+        path = os.path.join(tempfile.mkdtemp(), "state.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{ مش JSON خالص")
+        with mock.patch.object(order_bot, "ORDER_STATE_PATH", path):
+            order_bot._ORDER_STATES.clear()
+            self.assertEqual(order_bot.load_order_states(path), 0)
+            self.assertEqual(order_bot._ORDER_STATES, {})
+            # ولسه بيقدر يسجل ويحفظ عادي
+            order_bot._ORDER_STATES["ORD-0007"] = {"state": "new", "chat": "5", "ts": 0}
+            self.assertTrue(order_bot.save_order_states(path))
+
+    def test_delivery_message_is_exact(self):
+        self.assertEqual(order_bot.MSG_STUDENT_DELIVERED, "تم تسليم بحثك، بالتوفيق.")
 
     def test_unknown_order_id_is_refused(self):
         result, sent = self._press("ORD-9999", "paid")
