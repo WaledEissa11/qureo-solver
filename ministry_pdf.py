@@ -6,6 +6,7 @@ import math
 import re
 import sys
 from pathlib import Path
+import code_guard
 import arabic_reshaper
 from bidi.algorithm import get_display
 from fpdf import FPDF
@@ -209,13 +210,39 @@ def _wrap_lines_by_width(pdf, logical_text, max_w):
     return lines
 
 
+def _wrap_code_by_chars(pdf, line, max_w):
+    """كود أطول من السطر: بنلفّه بالحرف من غير تشكيل ولا bidi."""
+    if pdf.get_string_width(line) <= max_w:
+        return [line]
+    out, chunk = [], ""
+    for ch in line:
+        cand = chunk + ch
+        if pdf.get_string_width(cand) > max_w and chunk:
+            out.append(chunk)
+            chunk = ch
+        else:
+            chunk = cand
+    if chunk:
+        out.append(chunk)
+    return out
+
+
 def _para_lines(pdf, text, max_w):
-    """سطور فقرة واحدة بعد اللف (بتتجاهل السطور الفاضية)."""
+    """سطور فقرة واحدة بعد اللف (بتتجاهل السطور الفاضية).
+
+    سطور الكود بتلف بالحرف ومن غير تشكيل: الكود مش جملة عربية.
+    """
     out = []
     for para in _normalize_text(str(text)).split("\n"):
-        para = para.strip()
-        if para:
-            out.extend(_wrap_lines_by_width(pdf, para, max_w))
+        if not para.strip():
+            continue
+        if code_guard.is_fence(para):
+            continue  # علامة البلوك مش نص يتطبع
+        if code_guard.is_code_line(para):
+            # المسافة البادئة جزء من الكود، فمبنشيلهاش.
+            out.extend(_wrap_code_by_chars(pdf, para.rstrip(), max_w))
+            continue
+        out.extend(_wrap_lines_by_width(pdf, para.strip(), max_w))
     return out
 
 
@@ -271,7 +298,10 @@ def _draw_flow(pdf, items, line_h, gap=3.0):
             pdf.set_ar(sz)
             pdf.set_text_color(0, 0, 0)
         pdf.set_x(pdf.l_margin)
-        pdf.cell(max_w, line_h, _ar(text), align=_al())
+        if code_guard.is_code_line(text):
+            pdf.cell(max_w, line_h, text, align="L")
+        else:
+            pdf.cell(max_w, line_h, _ar(text), align=_al())
         pdf.ln(line_h + after)
         used += step
     pdf.set_text_color(0, 0, 0)
@@ -296,7 +326,10 @@ def _draw_para(pdf, text, line_h=8):
             if pdf.get_y() + need > pdf.h - pdf.b_margin:
                 pdf.add_page(); pdf.set_font(_fam, _sty, _sz)
             pdf.set_x(pdf.l_margin)
-            pdf.cell(max_w, line_h, _ar(line), align=_al())
+            if code_guard.is_code_line(line):
+                pdf.cell(max_w, line_h, line, align="L")
+            else:
+                pdf.cell(max_w, line_h, _ar(line), align=_al())
             pdf.ln(line_h)
 
 

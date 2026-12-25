@@ -18,6 +18,8 @@ from __future__ import annotations
 import json
 import re
 
+import code_guard
+
 from validators import count_total_words, MIN_TOTAL_WORDS, MAX_TOTAL_WORDS
 
 _AR = r"\u0600-\u06FF"
@@ -292,6 +294,9 @@ def enforce_citations(data):
         for line in str(txt or "").splitlines():
             if not line.strip():
                 kept_lines.append("")
+                continue
+            if code_guard.is_code_line(line):
+                kept_lines.append(line)
                 continue
             keep = []
             for sent in _SENT_SPLIT.split(line):

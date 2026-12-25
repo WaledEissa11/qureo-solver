@@ -1,4 +1,5 @@
 """docx_builder.py — مولّد .docx (OOXML) بدون مكتبات خارجية، مع دعم RTL عربي."""
+import code_guard
 import io
 import zipfile
 
@@ -32,6 +33,27 @@ def _esc(s):
 
 
 def _para_single(text, size=24, bold=False, color=None, align=None):
+    if code_guard.is_fence(text):
+        return ''  # علامة البلوك مش نص يتطبع
+    if code_guard.is_code_line(text):
+        # سطر كود: LTR وبخط ثابت، من غير bidi — عشان ترتيب الحروف والرموز
+        # يفضل زي ما هو في مستند عربي.
+        run_props = ['<w:lang w:val="en-US"/>',
+                     '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/>']
+        if bold:
+            run_props.append('<w:b/><w:bCs/>')
+        if color:
+            run_props.append(f'<w:color w:val="{color}"/>')
+        run_props.append(f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>')
+        return (
+            '<w:p>'
+            + '<w:pPr>' + '<w:jc w:val="left"/>' + '</w:pPr>'
+            + '<w:r>'
+            + '<w:rPr>' + ''.join(run_props) + '</w:rPr>'
+            + '<w:t xml:space="preserve">' + _esc(text) + '</w:t>'
+            + '</w:r>'
+            + '</w:p>'
+        )
     if _EN:
         run_props = ['<w:lang w:val="en-US"/>']
     else:

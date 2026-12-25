@@ -1,6 +1,8 @@
 """Deterministic formatting fixes; never rewrite ordinary prose."""
 import re
 
+import code_guard
+
 _NUMBERED = re.compile(r"^(\s*)([0-9٠-٩۰-۹]+)([.)、])\s+(.+?)\s*$")
 
 
@@ -118,6 +120,21 @@ def _strip_stray_english(text):
     return result.strip(), removed
 
 
+def _strip_prose_only(text):
+    """زي _strip_stray_english بس سطور الكود بتعدّي زي ما هي.
+
+    أسماء الدوال والمتغيرات في الكود إنجليزي، وكانت بتتمسح كلها.
+    """
+    removed = [0]
+
+    def _clean(chunk):
+        cleaned, n = _strip_stray_english(chunk)
+        removed[0] += n
+        return cleaned
+
+    return code_guard.map_prose(text, _clean), removed[0]
+
+
 def fix_stray_english(data):
     if not isinstance(data, dict):
         return 0
@@ -125,7 +142,7 @@ def fix_stray_english(data):
     def walk(value):
         nonlocal changes
         if isinstance(value, str):
-            cleaned, n = _strip_stray_english(value)
+            cleaned, n = _strip_prose_only(value)
             changes += n
             return cleaned
         if isinstance(value, list):
@@ -210,9 +227,17 @@ def neutralize_result_claims_in_doc(data):
     def walk(value):
         nonlocal changes
         if isinstance(value, str):
-            cleaned, n = neutralize_result_claims(value)
-            changes += n
-            return cleaned
+            # سطور الكود مبيتحوّلش: الكود مش جملة بادعاء نتيجة.
+            total = [0]
+
+            def _clean(chunk):
+                cleaned, n = neutralize_result_claims(chunk)
+                total[0] += n
+                return cleaned
+
+            out = code_guard.map_prose(value, _clean)
+            changes += total[0]
+            return out
         if isinstance(value, list): return [walk(v) for v in value]
         if isinstance(value, dict): return {k: walk(v) for k, v in value.items()}
         return value
