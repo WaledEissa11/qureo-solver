@@ -1034,7 +1034,11 @@ class ResearchEngine:
         """هدف كلمات لكل طالب يضمن إن الإجمالي يعدّي 3000 من أول مرة."""
         n = max(1, int(n_team))
         need = TARGET_TOTAL_MIN + 200 - SHARED_WORDS_ESTIMATE
-        return min(PER_STUDENT_TARGET_MAX, max(MIN_STUDENT_WORDS, -(-need // n)))
+        # طالب واحد: مفيش زمايل يتوزع عليهم الفرق، فالسقف العادي (1300) بيسيب
+        # البحث تحت 3000 كلمة. بنرفعه لاحتياج البحث كله؛ الفرق بيظهر مع
+        # فريق من طالب واحد بس.
+        cap = PER_STUDENT_TARGET_MAX if n > 1 else max(PER_STUDENT_TARGET_MAX, need)
+        return min(cap, max(MIN_STUDENT_WORDS, -(-need // n)))
 
     def _variation_hint(self, variation):
         """إرشاد التنويع: كل نسخة تأخذ زاوية تحليلية مختلفة."""

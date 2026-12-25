@@ -1229,7 +1229,7 @@ class TestRealDatabaseUntouched(Case):
         out = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 0, out[-600:])
         self.assertIn("OK", proc.stderr)
-        self.assertIn("RAN=68", proc.stdout)
+        self.assertIn("RAN=69", proc.stdout)
         settings_seen = [ln for ln in proc.stdout.splitlines() if ln.startswith("SETTINGS=")]
         self.assertEqual(settings_seen, ["SETTINGS={}"], "التستات شافت إعدادات مش افتراضية")
         self.assertTrue(temp_exists, "القاعدة المؤقتة ما اتعملتش — التستات كتبت فين؟")

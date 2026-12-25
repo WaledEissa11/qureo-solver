@@ -89,8 +89,8 @@ def validate_research_payload(data):
     if len(title) > MAX_TITLE_LEN:
         return f"عنوان البحث طويل جدًا — الحد {MAX_TITLE_LEN} حرف"
     names = split_team(data.get("team") or "")
-    if len(names) < 2:
-        return "أدخل اسمين على الأقل لفريق البحث"
+    if len(names) < 1:
+        return "أدخل اسم واحد على الأقل لفريق البحث"
     # TEAM_MAX (5) هو المدى الرسمي؛ TEAM_OPERATIONAL_MAX (6) تسامح تشغيلي
     # في المحرك بس. الطلب بيتقبل بالرسمي.
     if len(names) > research_spec.TEAM_MAX:
