@@ -618,6 +618,42 @@ class TestServicesAndButtons(unittest.TestCase):
             self.assertEqual(st["step"], "phone")
             self.assertEqual(st["data"], before)
 
+    def test_a_lost_student_gets_the_buttons_through_the_loop(self):
+        """الطالب اللي تايه: التوجيه وزرارين الخدمة في نفس النداء."""
+        sent = []
+        queue = [("مش فاهم", 88), ("فين", 88)]
+
+        def fake_urlopen(url, timeout=None):
+            if not queue:
+                raise KeyboardInterrupt
+            text, chat = queue.pop(0)
+            return _FakeResponse(json.dumps({"result": [{
+                "update_id": 1,
+                "message": {"chat": {"id": chat}, "text": text,
+                            "from": {"username": "sara", "first_name": "سارة"}}}]}).encode())
+
+        def fake_send(token, chat, text, buttons=None):
+            sent.append((str(chat), text, buttons))
+
+        with _env(), \
+                mock.patch.object(order_bot.urllib.request, "urlopen", side_effect=fake_urlopen), \
+                mock.patch.object(order_bot, "_send", side_effect=fake_send):
+            try:
+                order_bot._loop()
+            except KeyboardInterrupt:
+                pass
+        self.assertEqual(len(sent), 2, sent)
+        for chat, text, buttons in sent:
+            self.assertEqual(text, order_bot.MSG_HINT)
+            self.assertEqual(buttons, order_bot.welcome_buttons())
+        # مفيش رابط ولا رقم تليفون في التوجيه ولا في الأزرار
+        for _chat, text, buttons in sent:
+            self.assertNotIn("http", text)
+            for row in buttons:
+                for btn in row:
+                    self.assertNotIn("http", btn["text"])
+                    self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, btn["text"])
+
     def test_unrelated_text_goes_to_the_owner_with_an_ack(self):
         with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
             self.assertEqual(order_bot.reply_for("فيه حاجة تانية؟", chat=63),
@@ -945,6 +981,38 @@ class TestAutoReplies(unittest.TestCase):
             self.assertEqual(order_bot.reply_for("كلام مش مفهوم خالص", chat=100),
                              order_bot.MSG_QUESTION_ACK)
         self.assertEqual(notify.call_count, 1)
+
+    def test_a_confused_student_gets_buttons_not_just_text(self):
+        """الطالب الضايع بيدوس بدل ما يكتب: التوجيه ومعاه زرارين الخدمة."""
+        for q in ("فين", "ادوس فين", "اعمل ايه", "اعمل اي", "مش فاهم",
+                  "مش فاهمه", "ازاي", "ازاى", "مساعده", "مساعدة", "help", "؟"):
+            self.assertEqual(self._ask(q), order_bot.MSG_HINT, q)
+            self.assertEqual(order_bot.buttons_for(q, order_bot.MSG_HINT),
+                             order_bot.welcome_buttons(), q)
+
+    def test_the_hint_and_the_ordering_answer_carry_the_buttons(self):
+        self.assertEqual(self._ask("عايز اعمل بحث"), order_bot.MSG_AUTO_HOWTO)
+        for q in ("عايز اعمل بحث", "ازاي اطلب", "", "/site"):
+            out = self._ask(q)
+            self.assertIn(out, (order_bot.MSG_AUTO_HOWTO, order_bot.MSG_HINT), q)
+            self.assertEqual(order_bot.buttons_for(q, out), order_bot.welcome_buttons(), q)
+
+    def test_a_real_answer_does_not_get_the_order_buttons(self):
+        """سؤال ليه إجابة بياخد إجابته بس: مفيش أزرار مبعوترة معاه."""
+        for q, expected in (("بكام", order_bot.MSG_AUTO_PRICE),
+                            ("كام يوم التسليم", order_bot.MSG_AUTO_DURATION),
+                            ("المواد", order_bot.MSG_AUTO_SUBJECTS)):
+            self.assertEqual(self._ask(q), expected, q)
+            self.assertIsNone(order_bot.buttons_for(q, expected), q)
+
+    def test_a_lost_student_mid_order_does_not_get_buttons(self):
+        """وجوه الطلب مفيش أزرار: الطلب الشغال مبيتقطعش."""
+        with _env():
+            order_bot._order_start(410, "group")
+            out = order_bot.reply_for("مش فاهم", chat=410)
+            self.assertEqual(out, order_bot.MSG_ASK_PHONE)
+            self.assertIsNone(order_bot.buttons_for("مش فاهم", out, 410))
+            self.assertEqual(order_bot._order_get(410)["step"], "phone")
 
     def test_service_questions(self):
         for q in ("بتعملوا ايه", "الخدمة ايه", "بتنظموا ايه"):

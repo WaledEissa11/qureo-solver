@@ -216,6 +216,8 @@ AUTO_REPLIES = (
                 "وورد", "word"), MSG_AUTO_FORMAT),
     ("level", ("بكالوريا", "ثانوي", "جامعة", "الصف", "صف", "اعدادي"),
      MSG_AUTO_LEVEL),
+    ("lost", ("فين", "ادوس فين", "اعمل ايه", "اعمل اي", "مش فاهم", "مش فاهمه",
+              "ازاي", "ازاى", "مساعده", "مساعدة", "help"), MSG_HINT),
     (GREETING, GREETING_WORDS, None),
 )
 
@@ -694,11 +696,23 @@ def welcome_buttons():
             [{"text": BTN_GROUP, "callback_data": "svc:group"}]]
 
 
-def buttons_for(txt):
-    """الأزرار اللي تتبعت مع الرد، أو None."""
+def buttons_for(txt, out=None, chat=None):
+    """الأزرار اللي تتبعت مع الرد، أو None.
+
+    أي رد بيقول للطالب «ابعت /طلب» بيركب عليه زرارين الخدمة، عشان الطالب
+    الضايع يدوس بدل ما يكتب. وجوه الطلب مفيش أزرار خالص: الطلب الشغال
+    مبيتقطعش.
+    """
+    if chat is not None and _order_get(chat) is not None:
+        return None
     if str(txt or "").strip().lower() in START_COMMANDS:
         return welcome_buttons()
-    if _auto_match(txt)[0] == GREETING:
+    group, auto = _auto_match(txt)
+    if group == GREETING:
+        return welcome_buttons()
+    if out is None:
+        out = auto
+    if out in (MSG_HINT, MSG_AUTO_HOWTO):
         return welcome_buttons()
     return None
 
@@ -1053,7 +1067,7 @@ def _loop():
                                         p for p in (sender.get("first_name"),
                                                     sender.get("last_name")) if p))
                     if out:
-                        _send(token, chat, out, buttons_for(txt))
+                        _send(token, chat, out, buttons_for(txt, out, chat))
                 except Exception:
                     pass
         except BotTokenError:
