@@ -89,9 +89,11 @@ class TestOrderHappyPath(unittest.TestCase):
         to_owner = [text for chat, text in sent if chat == OWNER_CHAT]
         self.assertEqual(len(to_owner), 1, sent)
         order = to_owner[0]
-        for piece in ("أحمد علي", "01012345678", "3", "أثر التحول الرقمي على اللغة",
-                      "555", "@student1"):
+        for piece in ("طلب بحث جديد — بحث جماعي (300 جنيه)",
+                      "الاسم: أحمد علي", "الرقم: 01012345678",
+                      "عدد الطلاب: 3", "اليوزر: @student1", "الشات: 555"):
             self.assertIn(piece, order)
+        self.assertIn("المادة / الخدمة: أثر التحول الرقمي على اللغة", order)
         self.assertRegex(order, r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
 
     def test_student_gets_the_thank_you_once(self):
@@ -105,7 +107,12 @@ class TestOrderHappyPath(unittest.TestCase):
         ])
         thanks = [text for chat, text in sent if chat == "556" and "تم استلام طلبك" in text]
         self.assertEqual(len(thanks), 1)
-        self.assertIn("وليد", thanks[0])
+        self.assertIn("تم استلام طلبك بنجاح!", thanks[0])
+        self.assertIn("• الاسم: منى حسن", thanks[0])
+        self.assertIn("• الرقم: 01067267160", thanks[0])
+        self.assertIn("• عدد الطلاب: 5", thanks[0])
+        self.assertIn("• المادة / الخدمة: اللغة العربية", thanks[0])
+        self.assertIn(order_bot.MSG_DONE_TAIL, thanks[0])
 
     def test_any_stranger_can_order(self):
         # مفيش allow-list: أي شات بيقدر يطلب، والترحيب بيطلع بالاسم الأول
@@ -542,12 +549,20 @@ class TestServicesAndButtons(unittest.TestCase):
                         "message": {"chat": {"id": 5}}}), "")
         self.assertIsNone(order_bot._order_get(5))
 
-    def test_individual_flow_never_asks_for_a_student_count(self):
-        with _env():
+    def test_individual_flow_asks_name_phone_and_subject_only(self):
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
             order_bot._order_start(31, "single")
             self.assertEqual(order_bot.reply_for("منى", chat=31), order_bot.MSG_ASK_PHONE)
-            self.assertEqual(order_bot.reply_for("01011309881", chat=31), order_bot.MSG_ASK_SUBJECT)
-            self.assertEqual(order_bot._order_get(31)["step"], "subject")
+            self.assertEqual(order_bot.reply_for("01011309881", chat=31),
+                             order_bot.MSG_ASK_SUBJECT, "الفردي مش بيسأل عن عدد الطلاب")
+            done = order_bot.reply_for("اللغة العربية", chat=31)
+        self.assertIn("• عدد الطلاب: 1", done, "الفردي بيتكتب فيه 1")
+        self.assertIsNone(order_bot._order_get(31), "الطلب خلص: مفيش سؤال زيادة")
+        msg = notify.call_args[0][0]
+        self.assertIn("طلب بحث جديد — بحث فردي (60 جنيه)", msg)
+        self.assertIn("عدد الطلاب: 1", msg)
+        self.assertIn("المادة / الخدمة: اللغة العربية", msg)
+        self.assertIn("اليوزر: مفيش يوزر", msg)
 
     def test_group_flow_rejects_one_and_six(self):
         with _env():
@@ -558,6 +573,31 @@ class TestServicesAndButtons(unittest.TestCase):
                 self.assertEqual(order_bot.reply_for(bad, chat=41), order_bot.MSG_BAD_COUNT, bad)
                 self.assertEqual(order_bot._order_get(41)["step"], "students")
             self.assertEqual(order_bot.reply_for("2", chat=41), order_bot.MSG_ASK_SUBJECT)
+            with mock.patch.object(order_bot, "_notify_owner", return_value=True):
+                self.assertIn("• عدد الطلاب: 2",
+                              order_bot.reply_for("اللغة العربية", chat=41))
+
+    def test_thank_you_copy_is_verbatim(self):
+        text = order_bot.thank_you({"name": "منى حسن", "phone": "01067267160",
+                                    "students": 3, "subject": "اللغة العربية"})
+        self.assertEqual(text, (
+            "تم استلام طلبك بنجاح!\n"
+            "البيانات المسجلة:\n"
+            "• الاسم: منى حسن\n"
+            "• الرقم: 01067267160\n"
+            "• عدد الطلاب: 3\n"
+            "• المادة / الخدمة: اللغة العربية\n\n"
+            + order_bot.MSG_DONE_TAIL))
+        # الجملة الأخيرة ثابت لوحده: تغييرها من مكان واحد
+        self.assertEqual(order_bot.MSG_DONE_TAIL,
+                         "سنتواصل معك قريباً على تليجرام أو واتساب لتأكيد التفاصيل.")
+        self.assertNotIn("السعر", order_bot.MSG_DONE_TAIL)
+
+    def test_prompts_are_the_exact_wording(self):
+        self.assertEqual(order_bot.MSG_ASK_NAME, "اكتب اسمك بالكامل:")
+        self.assertEqual(order_bot.MSG_ASK_PHONE, "اكتب رقمك (واتساب) للتواصل:")
+        self.assertEqual(order_bot.MSG_ASK_COUNT, "كم عدد الطلاب في البحث؟ (من 2 لـ5)")
+        self.assertEqual(order_bot.MSG_ASK_SUBJECT, "ما هي المادة أو اسم المشروع؟")
 
     def test_order_message_carries_the_service_and_the_price(self):
         cases = (("single", "بحث فردي (طالب واحد)", "60", None),
@@ -565,20 +605,26 @@ class TestServicesAndButtons(unittest.TestCase):
         for service, label, price, count in cases:
             with self.subTest(service=service):
                 order_bot._ORDERS.clear()
-                with _env():
+                with _env(), mock.patch.object(order_bot, "_notify_owner",
+                                               return_value=True) as notify:
                     order_bot._order_start(21, service)
                     order_bot.reply_for("منى", chat=21)
                     order_bot.reply_for("01011309881", chat=21)
                     if count:
                         order_bot.reply_for(count, chat=21)
-                    with mock.patch.object(order_bot, "_notify_owner",
-                                           return_value=True) as notify:
-                        order_bot.reply_for("أثر التحول الرقمي على اللغة", chat=21)
+                    order_bot.reply_for("اللغة العربية", chat=21)
                 msg = notify.call_args[0][0]
-                self.assertIn("الخدمة: " + label, msg)
-                self.assertIn("السعر: " + price + " جنيه", msg)
+                short = "بحث فردي" if service == "single" else "بحث جماعي"
+                self.assertEqual(msg.splitlines()[0],
+                                 "طلب بحث جديد — %s (%s جنيه)" % (short, price))
+                self.assertIn("الاسم: منى", msg)
+                self.assertIn("الرقم: 01011309881", msg)
                 self.assertIn("عدد الطلاب: " + (count or "1"), msg)
-                self.assertIn("أثر التحول الرقمي على اللغة", msg)
+                self.assertIn("المادة / الخدمة: اللغة العربية", msg)
+                self.assertIn("اليوزر: مفيش يوزر", msg)
+                self.assertIn("الشات: 21", msg)
+                self.assertRegex(msg, r"الوقت: \d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+                self.assertNotIn("📥", msg, "الشكل القديم اتشال")
 
 
 class TestOrderBotLeaksNothing(unittest.TestCase):

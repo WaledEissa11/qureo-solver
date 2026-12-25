@@ -58,26 +58,45 @@ BTN_SINGLE = "بحث فردي — 60 جنيه"
 BTN_GROUP = "بحث جماعي — 300 جنيه"
 
 SERVICES = {
-    "single": {"label": "بحث فردي (طالب واحد)", "price": "60", "students": 1,
+    "single": {"label": "بحث فردي (طالب واحد)", "short": "بحث فردي",
+               "price": "60", "students": 1,
                "steps": ("name", "phone", "subject")},
-    "group": {"label": "بحث جماعي (من 2 إلى 5 طلاب)", "price": "300", "students": None,
+    "group": {"label": "بحث جماعي (من 2 إلى 5 طلاب)", "short": "بحث جماعي",
+              "price": "300", "students": None,
               "steps": ("name", "phone", "students", "subject")},
 }
 DEFAULT_SERVICE = "group"
-MSG_ASK_NAME = "ابعت اسمك عشان نكمل."
-MSG_ASK_PHONE = "ابعت رقم الموبايل بتاعك (مثال: 01012345678)."
+# الأسئلة بنص واليد بالحرف.
+MSG_ASK_NAME = "اكتب اسمك بالكامل:"
+MSG_ASK_PHONE = "اكتب رقمك (واتساب) للتواصل:"
 MSG_BAD_PHONE = "الرقم ده مش شكله رقم موبايل. ابعته تاني بالشكل ده: 01012345678."
-MSG_ASK_COUNT = "عدد الطلاب في الفريق؟ (من 1 لـ 5)"
-MSG_BAD_COUNT = "العدد لازم يكون من 1 لـ 5. اكتب العدد تاني."
-MSG_ASK_SUBJECT = "اكتب عنوان البحث أو المادة."
-MSG_BAD_SUBJECT = "اكتب عنوان البحث أو المادة."
-MSG_DONE = (
-    "تم استلام طلبك ✅\n"
-    "هنتواصل معاك على الرقم اللي بعتّه في أقرب وقت.\n"
-    "شكراً لثقتك 🙏\n"
-    + OWNER_NAME + "\n"
-    + " أو ".join(OWNER_NUMBERS)
+MSG_ASK_COUNT = "كم عدد الطلاب في البحث؟ (من 2 لـ5)"
+MSG_BAD_COUNT = "العدد لازم يكون من 2 لـ 5. اكتب العدد تاني."
+MSG_ASK_SUBJECT = "ما هي المادة أو اسم المشروع؟"
+# الجملة الأخيرة في رسالة الشكر ثابت لوحده عشان تتغير من مكان واحد.
+MSG_DONE_TAIL = "سنتواصل معك قريباً على تليجرام أو واتساب لتأكيد التفاصيل."
+
+MSG_DONE_TEMPLATE = (
+    "تم استلام طلبك بنجاح!\n"
+    "البيانات المسجلة:\n"
+    "• الاسم: {name}\n"
+    "• الرقم: {phone}\n"
+    "• عدد الطلاب: {students}\n"
+    "• المادة / الخدمة: {subject}\n\n"
+    "{tail}"
 )
+
+
+def thank_you(data):
+    """رسالة الشكر بنص واليد، والبيانات اللي الطالب كتبها."""
+    data = data or {}
+    return MSG_DONE_TEMPLATE.format(
+        name=str(data.get("name") or ""),
+        phone=str(data.get("phone") or ""),
+        students=str(data.get("students") or "1"),
+        subject=str(data.get("subject") or ""),
+        tail=MSG_DONE_TAIL,
+    )
 MSG_CANCELLED = "اتلغى الطلب. لو حابب تبدأ من جديد ابعت /طلب."
 MSG_NOTHING_TO_CANCEL = "مفيش طلب شغال يتلغي. عايز تطلب؟ ابعت /طلب."
 MSG_HINT = "لطلب تنظيم بحث ابعت /طلب."
@@ -115,7 +134,7 @@ MSG_BOT_NETWORK = (
 START_COMMANDS = ("/طلب", "/order")
 CANCEL_COMMANDS = ("/الغاء", "/cancel")
 
-# خطوات الطلب بالترتيب: كل خطوة بتحفظ مفتاح في data وبتسأل سؤالها.
+# خطوات الطلب بقت في SERVICES: لكل خدمة خطواتها بالترتيب.
 _STEPS = ("name", "phone", "students", "subject")
 
 
@@ -347,25 +366,23 @@ def clean_count(text):
 
 
 def _order_text(chat, data, username="", full_name=""):
-    """رسالة الطلب اللي بتوصل لصاحب المشروع."""
-    who = ("@" + username) if username else "(مفيش يوزر)"
-    name = (full_name or "").strip()
-    if name:
-        who += " " + name
-    service = str(data.get("service_label") or SERVICES[DEFAULT_SERVICE]["label"])
-    price = str(data.get("price") or SERVICES[DEFAULT_SERVICE]["price"])
-    return (
-        "📥 طلب جديد\n\n"
-        "الخدمة: " + service + "\n"
-        "السعر: " + price + " جنيه\n"
-        "الاسم: " + str(data.get("name") or "") + "\n"
-        "الموبايل: " + str(data.get("phone") or "") + "\n"
-        "عدد الطلاب: " + str(data.get("students") or "") + "\n"
-        "العنوان/المادة: " + str(data.get("subject") or "") + "\n\n"
-        "الشات: " + str(chat) + "\n"
-        "المستخدم: " + who + "\n"
-        "الوقت: " + time.strftime("%Y-%m-%d %H:%M")
-    )
+    """رسالة الطلب اللي بتوصل لصاحب المشروع (نص واليد)."""
+    data = data or {}
+    service = str(data.get("service") or DEFAULT_SERVICE)
+    svc = SERVICES.get(service) or SERVICES[DEFAULT_SERVICE]
+    price = str(data.get("price") or svc["price"])
+    user = ("@" + str(username)) if username else "مفيش يوزر"
+    return "\n".join([
+        "طلب بحث جديد — %s (%s جنيه)" % (svc["short"], price),
+        "الاسم: " + str(data.get("name") or ""),
+        "الرقم: " + str(data.get("phone") or ""),
+        "عدد الطلاب: " + str(data.get("students") or svc["students"] or "1"),
+        "المادة / الخدمة: " + str(data.get("subject") or ""),
+        "اليوزر: " + user,
+        "",
+        "الشات: " + str(chat),
+        "الوقت: " + time.strftime("%Y-%m-%d %H:%M"),
+    ])
 
 
 # ---------------------------------------------------------------- المحادثة
@@ -397,6 +414,13 @@ def buttons_for(txt):
     return None
 
 
+def _finish(chat, data, username="", full_name=""):
+    """الطلب كمل: بنقفل الحالة، بنبعت الطلب لصاحب المشروع، وبنسلم الشكر."""
+    _order_reset(chat)
+    _notify_owner(_order_text(chat, data, username=username, full_name=full_name))
+    return thank_you(data)
+
+
 def _answer(chat, st, text, username="", full_name=""):
     """بيدفع إجابة الطالب خطوة لقدام، ويرجّع الرد اللي هيتبعتله."""
     step = st["step"]
@@ -422,7 +446,7 @@ def _answer(chat, st, text, username="", full_name=""):
             st["step"] = "students"
             return MSG_ASK_COUNT
         # بحث فردي: العدد ثابت 1 ومفيش سؤال عنه
-        data["students"] = 1
+        data["students"] = int(svc["students"] or 1)
         st["step"] = "subject"
         return MSG_ASK_SUBJECT
 
@@ -438,13 +462,9 @@ def _answer(chat, st, text, username="", full_name=""):
     if step == "subject":
         subject = " ".join(str(text or "").split())[:300]
         if not subject:
-            return MSG_BAD_SUBJECT
+            return MSG_ASK_SUBJECT
         data["subject"] = subject
-        if not data.get("students"):
-            data["students"] = int(svc["students"] or 1)
-        _order_reset(chat)
-        _notify_owner(_order_text(chat, data, username=username, full_name=full_name))
-        return MSG_DONE
+        return _finish(chat, data, username=username, full_name=full_name)
 
     _order_reset(chat)
     return MSG_HINT
