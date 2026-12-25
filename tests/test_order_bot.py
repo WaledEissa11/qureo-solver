@@ -32,25 +32,38 @@ class _FakeResponse:
         return self._payload
 
 
+def _press(chat, service, name="أحمد", username="student1"):
+    """ضغطة على زر خدمة."""
+    return {"update_id": 1,
+            "callback_query": {"id": "cb-" + service, "data": "svc:" + service,
+                               "from": {"username": username, "first_name": name},
+                               "message": {"chat": {"id": chat}}}}
+
+
 def _run_loop(msgs):
-    """بيلف اللوب دورة لكل رسالة ويرجّع كل اللي اتبعت: [(chat, text), ...]."""
+    """بيلف اللوب دورة لكل رسالة أو ضغطة زرار ويرجّع [(chat, text), ...]."""
     sent = []
     queue = list(msgs)
 
     def fake_urlopen(url, timeout=None):
         if not queue:
             raise KeyboardInterrupt  # خلصت الرسايل، نخرج من اللوب
-        chat, text, username, name = queue.pop(0)
-        update = {"update_id": len(sent) + 1,
-                  "message": {"chat": {"id": chat}, "text": text,
-                              "from": {"username": username, "first_name": name}}}
+        item = queue.pop(0)
+        if isinstance(item, dict):
+            update = item
+        else:
+            chat, text, username, name = item
+            update = {"update_id": len(sent) + 1,
+                      "message": {"chat": {"id": chat}, "text": text,
+                                  "from": {"username": username, "first_name": name}}}
         return _FakeResponse(json.dumps({"result": [update]}).encode())
 
-    def fake_send(token, chat, text):
+    def fake_send(token, chat, text, buttons=None):
         sent.append((str(chat), text))
 
     with _env(), \
             mock.patch.object(order_bot.urllib.request, "urlopen", side_effect=fake_urlopen), \
+            mock.patch.object(order_bot, "_api", side_effect=lambda *a, **k: {"ok": True}), \
             mock.patch.object(order_bot, "_send", side_effect=fake_send):
         try:
             order_bot._loop()
@@ -67,6 +80,7 @@ class TestOrderHappyPath(unittest.TestCase):
     def test_full_order_sends_one_message_to_the_owner(self):
         sent = _run_loop([
             (555, "/طلب", "student1", "أحمد"),
+            _press(555, "group"),
             (555, "أحمد علي", "student1", "أحمد"),
             (555, "+20 101 234 5678", "student1", "أحمد"),
             (555, "3", "student1", "أحمد"),
@@ -83,6 +97,7 @@ class TestOrderHappyPath(unittest.TestCase):
     def test_student_gets_the_thank_you_once(self):
         sent = _run_loop([
             (556, "/order", "s2", "منى"),
+            _press(556, "group", name="منى", username="s2"),
             (556, "منى حسن", "s2", "منى"),
             (556, "01067267160", "s2", "منى"),
             (556, "5", "s2", "منى"),
@@ -93,11 +108,13 @@ class TestOrderHappyPath(unittest.TestCase):
         self.assertIn("وليد", thanks[0])
 
     def test_any_stranger_can_order(self):
-        # مفيش allow-list: أي شات بيقدر يطلب
+        # مفيش allow-list: أي شات بيقدر يطلب، والترحيب بيطلع بالاسم الأول
         with _env():
-            out = order_bot.reply_for("/طلب", chat=987654)
-        self.assertEqual(out, order_bot.MSG_START)
-        self.assertEqual(order_bot._order_get(987654)["step"], "name")
+            out = order_bot.reply_for("/طلب", chat=987654, full_name="سارة أحمد")
+        self.assertEqual(out, order_bot.welcome_text("سارة أحمد"))
+        self.assertIn("مرحباً سارة،", out)
+        # الخدمة بتتحدد من الزرار مش من الأمر
+        self.assertIsNone(order_bot._order_get(987654))
 
 
 class TestOrderValidation(unittest.TestCase):
@@ -107,7 +124,7 @@ class TestOrderValidation(unittest.TestCase):
 
     def test_bad_phone_is_rejected_and_the_flow_continues(self):
         with _env():
-            order_bot.reply_for("/طلب", chat=1)
+            order_bot._order_start(1, "group")
             order_bot.reply_for("منى", chat=1)
             self.assertEqual(order_bot.reply_for("12345", chat=1), order_bot.MSG_BAD_PHONE)
             self.assertEqual(order_bot._order_get(1)["step"], "phone")
@@ -117,7 +134,7 @@ class TestOrderValidation(unittest.TestCase):
 
     def test_bad_student_count_is_rejected_and_the_flow_continues(self):
         with _env():
-            order_bot.reply_for("/طلب", chat=2)
+            order_bot._order_start(2, "group")
             order_bot.reply_for("سارة", chat=2)
             order_bot.reply_for("01011309881", chat=2)
             for bad in ("0", "6", "عشرة", "99"):
@@ -128,13 +145,13 @@ class TestOrderValidation(unittest.TestCase):
 
     def test_empty_name_is_rejected(self):
         with _env():
-            order_bot.reply_for("/طلب", chat=4)
+            order_bot._order_start(4, "group")
             self.assertEqual(order_bot.reply_for("   ", chat=4), order_bot.MSG_ASK_NAME)
             self.assertEqual(order_bot._order_get(4)["step"], "name")
 
     def test_cancel_clears_state(self):
         with _env():
-            order_bot.reply_for("/طلب", chat=9)
+            order_bot._order_start(9, "group")
             order_bot.reply_for("سارة", chat=9)
             self.assertEqual(order_bot.reply_for("/الغاء", chat=9), order_bot.MSG_CANCELLED)
             self.assertIsNone(order_bot._order_get(9))
@@ -148,7 +165,7 @@ class TestOrderValidation(unittest.TestCase):
 
     def test_state_expires_after_twenty_minutes(self):
         with _env():
-            order_bot.reply_for("/طلب", chat=3)
+            order_bot._order_start(3, "group")
             order_bot._ORDERS["3"]["ts"] -= order_bot.ORDER_TTL_SECONDS + 1
             self.assertIsNone(order_bot._order_get(3))
             self.assertNotIn("3", order_bot._ORDERS)
@@ -440,6 +457,128 @@ class TestStartupIdentity(unittest.TestCase):
         out = buf.getvalue()
         self.assertEqual(out.count(order_bot.MSG_BOT_NETWORK.split("(")[0]), 1, out)
         self.assertIn("network is down", out)
+
+
+class TestServicesAndButtons(unittest.TestCase):
+    """خدمتين بزراير: الترحيب بالحرف، وكل زر بيسجّل خدمته وسعرها."""
+
+    def setUp(self):
+        order_bot._ORDERS.clear()
+        self.addCleanup(order_bot._ORDERS.clear)
+
+    def test_welcome_copy_is_verbatim(self):
+        text = order_bot.welcome_text("منى")
+        self.assertEqual(text, (
+            "أهلاً بك\n"
+            "مرحباً منى، يسعدنا وجودك معنا. اختر ما تحتاجه من الأزرار.\n\n"
+            "اختر الخدمة المناسبة لطلب بحثك:\n\n"
+            "1. بحث فردي (طالب واحد) — 60 جنيه\n"
+            "2. بحث جماعي لكل المواد (من 2 إلى 5 طلاب) — 300 جنيه\n\n"
+            "اضغط على زر \"طلب بحث جديد\" بالأسفل لإرسال بياناتك."))
+        self.assertEqual(order_bot.BTN_SINGLE, "بحث فردي — 60 جنيه")
+        self.assertEqual(order_bot.BTN_GROUP, "بحث جماعي — 300 جنيه")
+        self.assertEqual(order_bot.welcome_buttons(), [
+            [{"text": "بحث فردي — 60 جنيه", "callback_data": "svc:single"}],
+            [{"text": "بحث جماعي — 300 جنيه", "callback_data": "svc:group"}],
+        ])
+
+    def test_welcome_uses_the_first_name_from_telegram(self):
+        self.assertIn("مرحباً سارة،", order_bot.welcome_text("سارة أحمد علي"))
+        # مفيش اسم: كلمة محايدة بدل ما الجملة تبقى مكسورة
+        self.assertIn("مرحباً بك،", order_bot.welcome_text(""))
+
+    def test_start_command_sends_the_buttons_through_the_loop(self):
+        sent = []
+        queue = [("/طلب", "sara", "سارة")]
+
+        def fake_urlopen(url, timeout=None):
+            if not queue:
+                raise KeyboardInterrupt
+            text, user, name = queue.pop(0)
+            return _FakeResponse(json.dumps({"result": [{
+                "update_id": 1,
+                "message": {"chat": {"id": 77}, "text": text,
+                            "from": {"username": user, "first_name": name}}}]}).encode())
+
+        def fake_send(token, chat, text, buttons=None):
+            sent.append((str(chat), text, buttons))
+
+        with _env(), \
+                mock.patch.object(order_bot.urllib.request, "urlopen", side_effect=fake_urlopen), \
+                mock.patch.object(order_bot, "_send", side_effect=fake_send):
+            try:
+                order_bot._loop()
+            except KeyboardInterrupt:
+                pass
+        self.assertEqual(len(sent), 1, sent)
+        chat, text, buttons = sent[0]
+        self.assertEqual(text, order_bot.welcome_text("سارة"))
+        self.assertEqual(buttons, order_bot.welcome_buttons())
+
+    def test_each_button_starts_its_own_flow(self):
+        cases = (("single", "60", "بحث فردي (طالب واحد)"),
+                 ("group", "300", "بحث جماعي (من 2 إلى 5 طلاب)"))
+        for service, price, label in cases:
+            with self.subTest(service=service):
+                order_bot._ORDERS.clear()
+                sent = []
+                with _env(), mock.patch.object(order_bot, "_api",
+                                               side_effect=lambda *a, **k: {"ok": True}):
+                    first = order_bot.handle_callback(
+                        "tok", _press(99, service)["callback_query"],
+                        send=lambda *a, **k: sent.append(a))
+                self.assertEqual(first, order_bot.MSG_ASK_NAME)
+                self.assertEqual(len(sent), 1, "لازم يتبعت سؤال الاسم مرة واحدة")
+                st = order_bot._order_get(99)
+                self.assertEqual(st["step"], "name")
+                self.assertEqual(st["data"]["service"], service)
+                self.assertEqual(st["data"]["price"], price)
+                self.assertEqual(st["data"]["service_label"], label)
+
+    def test_unknown_button_does_nothing(self):
+        with _env(), mock.patch.object(order_bot, "_api", side_effect=lambda *a, **k: {"ok": True}):
+            self.assertEqual(order_bot.handle_callback(
+                "tok", {"id": "x", "data": "svc:other",
+                        "message": {"chat": {"id": 5}}}), "")
+        self.assertIsNone(order_bot._order_get(5))
+
+    def test_individual_flow_never_asks_for_a_student_count(self):
+        with _env():
+            order_bot._order_start(31, "single")
+            self.assertEqual(order_bot.reply_for("منى", chat=31), order_bot.MSG_ASK_PHONE)
+            self.assertEqual(order_bot.reply_for("01011309881", chat=31), order_bot.MSG_ASK_SUBJECT)
+            self.assertEqual(order_bot._order_get(31)["step"], "subject")
+
+    def test_group_flow_rejects_one_and_six(self):
+        with _env():
+            order_bot._order_start(41, "group")
+            order_bot.reply_for("منى", chat=41)
+            order_bot.reply_for("01011309881", chat=41)
+            for bad in ("1", "6"):
+                self.assertEqual(order_bot.reply_for(bad, chat=41), order_bot.MSG_BAD_COUNT, bad)
+                self.assertEqual(order_bot._order_get(41)["step"], "students")
+            self.assertEqual(order_bot.reply_for("2", chat=41), order_bot.MSG_ASK_SUBJECT)
+
+    def test_order_message_carries_the_service_and_the_price(self):
+        cases = (("single", "بحث فردي (طالب واحد)", "60", None),
+                 ("group", "بحث جماعي (من 2 إلى 5 طلاب)", "300", "3"))
+        for service, label, price, count in cases:
+            with self.subTest(service=service):
+                order_bot._ORDERS.clear()
+                with _env():
+                    order_bot._order_start(21, service)
+                    order_bot.reply_for("منى", chat=21)
+                    order_bot.reply_for("01011309881", chat=21)
+                    if count:
+                        order_bot.reply_for(count, chat=21)
+                    with mock.patch.object(order_bot, "_notify_owner",
+                                           return_value=True) as notify:
+                        order_bot.reply_for("أثر التحول الرقمي على اللغة", chat=21)
+                msg = notify.call_args[0][0]
+                self.assertIn("الخدمة: " + label, msg)
+                self.assertIn("السعر: " + price + " جنيه", msg)
+                self.assertIn("عدد الطلاب: " + (count or "1"), msg)
+                self.assertIn("أثر التحول الرقمي على اللغة", msg)
 
 
 class TestOrderBotLeaksNothing(unittest.TestCase):
