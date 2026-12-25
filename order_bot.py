@@ -514,6 +514,17 @@ def save_order_states(path=None):
         return False
 
 
+def _is_owner(chat):
+    """هل الرسالة دي من صاحب المشروع نفسه؟ (شات الطالب = شات صاحب المشروع)"""
+    if chat is None:
+        return False
+    try:
+        _token, owner = _cfg()
+    except Exception:
+        return False
+    return bool(str(owner or "").strip()) and str(chat).strip() == str(owner).strip()
+
+
 def _notify_owner(text, buttons=None):
     """بيبعت الطلب لصاحب المشروع. بيرجّع True لو اتبعت فعلًا."""
     token, chat = _cfg()
@@ -722,6 +733,11 @@ _AR_TASHKEEL = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640
 
 _AR_PUNCT = "؟،؛٬۔٪\"\u060c\u061b\u061f"
 
+# أفعال الطلب: «عايز اعمل بحث» زي «عايز بحث» بالظبط. النية مش العبارة.
+ORDER_VERBS = ("عايز", "عايزه", "محتاج", "محتاجه", "اعمل", "نعمل", "اطلب",
+               "احجز", "ابدا", "بدء")
+ORDER_TOPIC = "بحث"
+
 
 def _fold(text):
     """تطبيع عربي: الهمزات والألف والياء والتاء المربوطة والحركات والعلامات."""
@@ -749,6 +765,16 @@ def _auto_match(text):
                 hit = key in folded
             if hit and len(key) > best_len:
                 best_len, best_reply, best_group = len(key), reply, _name
+    # نية الطلب: الرسالة فيها «بحث» ومعاها فعل طلب من غير عبارة جاهزة، زي
+    # «عايز اعمل بحث». الطول المحسوب بيخليها تغلب «جماعي» وتخسر لـ«كام طالب».
+    if ORDER_TOPIC in folded:
+        for verb in ORDER_VERBS:
+            key = _fold(verb)
+            if key and re.search(r"(?:^|\s)" + re.escape(key) + r"(?:\s|$)", folded):
+                eff = len(key) + len(ORDER_TOPIC) + 1
+                if eff > best_len:
+                    best_len, best_reply, best_group = eff, MSG_AUTO_HOWTO, "howto"
+                break
     return best_group, best_reply
 
 
@@ -796,7 +822,10 @@ def reply_for(txt, chat=None, username="", full_name=""):
     # مفيش طلب شغال: لو سؤال متكرر بنجاوب عليه، وإلا التوجيه.
     # (الأوامر اتعالجت فوق، والطلب الشغال بياخد الرسالة كإجابة ومش بيوصل هنا.)
     if is_policy_question(t):
-        # سؤال سياسة: مفيش إجابة جاهزة، بيروح لصاحب المشروع
+        # سؤال سياسة: مفيش إجابة جاهزة، بيروح لصاحب المشروع.
+        # لو اللي بيسأل هو صاحب المشروع نفسه: توجيه، ومن غير إشعار لنفسه.
+        if _is_owner(chat):
+            return MSG_HINT
         _notify_owner(question_notice(chat, t, username=username, full_name=full_name))
         return MSG_QUESTION_ACK
 
@@ -809,6 +838,9 @@ def reply_for(txt, chat=None, username="", full_name=""):
         # فاضي/رموز، أو أمر مش معروف: التوجيه بس، من غير إزعاج لصاحب المشروع
         return MSG_HINT
     # سؤال مش معروف: مبنخترعش إجابة — بيوصل لصاحب المشروع والطالب بيطمن.
+    # وصاحب المشروع نفسه مش بيتبعتله إشعار عن رسالته هو.
+    if _is_owner(chat):
+        return MSG_HINT
     _notify_owner(question_notice(chat, t, username=username, full_name=full_name))
     return MSG_QUESTION_ACK
 

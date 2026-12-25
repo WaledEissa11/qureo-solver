@@ -848,6 +848,31 @@ class TestAutoReplies(unittest.TestCase):
             self.assertEqual(self._ask(q), order_bot.MSG_AUTO_HOWTO, q)
         self.assertIn("/طلب", order_bot.MSG_AUTO_HOWTO)
 
+    def test_order_intent_phrasings_answer_the_ordering_line(self):
+        """«عايز اعمل بحث» زي «عايز بحث»: النية مش العبارة الحرفية."""
+        for q in ("عايز اعمل بحث", "محتاج اعمل بحث", "عايزه اعمل بحث",
+                  "ابدا بحث", "عايز اعمل بحث جديد", "محتاج نعمل بحث"):
+            self.assertEqual(self._ask(q), order_bot.MSG_AUTO_HOWTO, q)
+
+    def test_order_intent_keeps_the_longest_match_rule(self):
+        """«جماعي» أضعف من نية الطلب، لكن «كام طالب» أقوى منها."""
+        self.assertEqual(self._ask("عايز اعمل بحث جماعي"), order_bot.MSG_AUTO_HOWTO)
+        self.assertEqual(self._ask("عايز اعمل بحث كام طالب"),
+                         order_bot.MSG_AUTO_TEAM)
+
+    def test_the_owner_gets_no_notice_about_his_own_message(self):
+        """رسالة صاحب المشروع نفسه: توجيه، ومن غير إشعار لنفسه."""
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            for q in ("عايز اعمل حاجة غريبة", "فيه خصم؟", "كلام مش مفهوم خالص"):
+                self.assertEqual(order_bot.reply_for(q, chat=int(OWNER_CHAT)), order_bot.MSG_HINT, q)
+        self.assertEqual(notify.call_count, 0, "مفيش إشعار لصاحب المشروع عن رسالته")
+
+    def test_a_student_message_still_notifies_the_owner(self):
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            self.assertEqual(order_bot.reply_for("كلام مش مفهوم خالص", chat=100),
+                             order_bot.MSG_QUESTION_ACK)
+        self.assertEqual(notify.call_count, 1)
+
     def test_service_questions(self):
         for q in ("بتعملوا ايه", "الخدمة ايه", "بتنظموا ايه"):
             self.assertEqual(self._ask(q), order_bot.MSG_AUTO_SERVICE, q)
