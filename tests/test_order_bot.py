@@ -639,8 +639,28 @@ class TestServicesAndButtons(unittest.TestCase):
         sent = json.loads(params["commands"])
         self.assertEqual(sent, order_bot.BOT_COMMANDS)
         self.assertEqual([c["command"] for c in sent],
-                         ["start", "help", "pricing", "about"])
+                         ["start", "طلب", "help", "pricing", "about"])
         self.assertEqual([c["description"] for c in sent],
+                         ["بدء وحجز بحث جديد", "طلب بحث", "شرح طريقة الطلب والأسعار",
+                          "الباقات ومدة التسليم", "معلومات عن المنصة والدفع"])
+
+    def test_menu_falls_back_to_names_telegram_accepts(self):
+        """تيليجرام بيرفض أسماء عربية: لازم المنيو مايفضلش فاضي."""
+        calls = []
+
+        def fake_api(token, method, params=None, timeout=40):
+            calls.append(json.loads(params["commands"]))
+            if len(calls) == 1:
+                raise RuntimeError("Bad Request: command is invalid")
+            return {"ok": True}
+
+        with mock.patch.object(order_bot, "_api", side_effect=fake_api):
+            self.assertTrue(order_bot.register_commands("tok"))
+        self.assertEqual(len(calls), 2)
+        self.assertIn("طلب", [c["command"] for c in calls[0]])
+        self.assertEqual([c["command"] for c in calls[1]],
+                         ["start", "help", "pricing", "about"])
+        self.assertEqual([c["description"] for c in calls[1]],
                          ["بدء وحجز بحث جديد", "شرح طريقة الطلب والأسعار",
                           "الباقات ومدة التسليم", "معلومات عن المنصة والدفع"])
 

@@ -159,6 +159,7 @@ MSG_ABOUT = (
 # قايمة الأوامر اللي بتظهر في منيو تيليجرام (setMyCommands).
 BOT_COMMANDS = [
     {"command": "start", "description": "بدء وحجز بحث جديد"},
+    {"command": "طلب", "description": "طلب بحث"},
     {"command": "help", "description": "شرح طريقة الطلب والأسعار"},
     {"command": "pricing", "description": "الباقات ومدة التسليم"},
     {"command": "about", "description": "معلومات عن المنصة والدفع"},
@@ -690,11 +691,30 @@ def _loop():
             time.sleep(5)
 
 
+_COMMAND_NAME_RE = re.compile(r"^[a-z0-9_]{1,62}$")
+
+
+def _menu_payload(commands):
+    return {"commands": json.dumps(commands, ensure_ascii=False)}
+
+
 def register_commands(token):
-    """بيسجّل منيو الأوامر في تيليجرام. أفضل جهد: فشله مش بيوقف البوت."""
+    """بيسجّل منيو الأوامر في تيليجرام. أفضل جهد: فشله مش بيوقف البوت.
+
+    تيليجرام بيقبل أسماء أوامر إنجليزي صغير وأرقام و_ بس. لو رفض القايمة
+    كاملة (زي أمر عربي)، بنسجّل اللي تيليجرام بيقبله بدل ما المنيو يفضل فاضي.
+    """
     try:
-        _api(token, "setMyCommands",
-             {"commands": json.dumps(BOT_COMMANDS, ensure_ascii=False)}, timeout=20)
+        _api(token, "setMyCommands", _menu_payload(BOT_COMMANDS), timeout=20)
+        return True
+    except Exception:
+        pass
+    safe = [c for c in BOT_COMMANDS
+            if _COMMAND_NAME_RE.match(str(c.get("command") or ""))]
+    if not safe:
+        return False
+    try:
+        _api(token, "setMyCommands", _menu_payload(safe), timeout=20)
         return True
     except Exception:
         return False
