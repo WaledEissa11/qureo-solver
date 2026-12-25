@@ -747,7 +747,9 @@ class TestServicesAndButtons(unittest.TestCase):
         self.assertTrue(order_bot.VODAFONE_CASH_NUMBER.isdigit())
         self.assertEqual(len(order_bot.VODAFONE_CASH_NUMBER), 11)
         # الرقم في order_bot.py وبس: التست مش بيكتب الرقم بنفسه
-        self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, __file__ and open(__file__, encoding="utf-8").read())
+        import pathlib
+        here = pathlib.Path(__file__).read_text(encoding="utf-8")
+        self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, here)
 
     def test_payment_is_upfront_and_the_old_wording_is_gone(self):
         self.assertEqual(
