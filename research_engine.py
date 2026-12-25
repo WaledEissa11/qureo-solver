@@ -100,6 +100,8 @@ _MATH_KEYS = ("رياضيات", "رياضة", "جبر", "هندسة", "حساب"
               "تفاضل", "تكامل", "math", "algebra", "geometry", "calculus", "statistics")
 
 # المعادلات بتتكتب نص عادي: مفيش LaTeX، مفيش $، مفيش \، مفيش {}.
+_WORKED_PROBLEM_RULE = """قاعدة المعادلات: لو الموضوع محتاج معادلة، اكتبها كمعادلة حقيقية وحلّها — المعطيات، ثم الخطوات بالتعليل بينها، ثم «النتيجة:»، ثم «التحقق:» بتعويض عكسي. ولو الموضوع مش محتاج معادلة، متحطّش واحدة على القافية. أي عملية حسابية مكتوبة لازم تكون صح، وراجعها قبل ما تكتبها."""
+
 _NOTATION_RULE = """قاعدة كتابة الرموز (إلزامية): اكتب أي معادلة أو رمز رياضي بنص عادي أو رموز يونيكود مباشرة (× ÷ ≤ ≥ ≠ ≈ ± ² ³ √ π)، مثال: «س² + 2س = 15» أو «x² + 2x = 15». ممنوع تمامًا LaTeX أو علامة $ أو الشرطة المائلة العكسية أو الأقواس {}."""
 
 
@@ -948,6 +950,17 @@ class ResearchEngine:
             if _left:
                 master["text_fix_changes"] = master.get("text_fix_changes", 0) + _left
                 warnings.append(f"اتشالت {_left} علامة LaTeX متبقية من النص قبل التصدير.")
+            # حساب المسائل بيتفحص تاني بعد التوسيع — التوسيع بيعيد كتابة القسم
+            if _is_math_subject(subject):
+                import math_check as _mc
+                _math_bad = []
+                for _s in master.get("individual_research") or []:
+                    _p = _mc.check_section_text(self._section_text(_s))
+                    _s["math_check"] = {"ok": not _p, "issues": _p[:5]}
+                    if _p:
+                        _math_bad.append(str(_s.get("student_name") or "قسم"))
+                if _math_bad:
+                    warnings.append("أقسام محتاجة مراجعة حسابية: " + "، ".join(_math_bad))
         except Exception:
             pass
         master["word_count_estimate"] = count_total_words(master)
@@ -1147,6 +1160,37 @@ class ResearchEngine:
             f"- ممنوع تكرار نفس الأمثلة أو الأحداث أو الأرقام التي يستخدمها زملاؤك."
         )
 
+    def _section_text(self, sec):
+        """كل نص القسم في سطر واحد — للفحص الحسابي."""
+        parts = [str(p) for p in (sec.get("paragraphs") or [])]
+        parts += [str(k) for k in (sec.get("key_points") or [])]
+        return " ".join(parts)
+
+    def _ensure_correct_math(self, sec, prompt, max_tok):
+        """حساب سليم في القسم. إعادة كتابة واحدة لو فيه عملية غلط، وبعدها علامة."""
+        try:
+            import math_check as _mc
+        except Exception:
+            return sec
+        problems = _mc.check_section_text(self._section_text(sec))
+        if problems:
+            try:
+                retry = self._call(prompt + "\n\n" + _mc.fix_note(problems), max_tok,
+                                   ["student_name", "paragraphs", "key_points"])
+                retry["word_count"] = self._count_sec_words(retry)
+                for keep in ("student_name", "role", "executed_part"):
+                    if not str(retry.get(keep) or "").strip() and str(sec.get(keep) or "").strip():
+                        retry[keep] = sec.get(keep)
+                again = _mc.check_section_text(self._section_text(retry))
+                if len(again) < len(problems):
+                    sec, problems = retry, again
+            except QuotaExhausted:
+                raise
+            except Exception:
+                pass
+        sec["math_check"] = {"ok": not problems, "issues": problems[:5]}
+        return sec
+
     def _generate_individual(self, title, subject, lang, student, question, idx, target_words=None, variation=0, total_students=None):
         _t = int(target_words or (MIN_STUDENT_WORDS + 70))
         _paras, _per = self._para_plan(_t, single=(total_students == 1))
@@ -1163,7 +1207,8 @@ class ResearchEngine:
             ]
             _science_angle = "⚠️ زاوية علمية إلزامية: " + _sci_angles[(idx - 1) % 4]
         if _is_math_subject(subject):
-            _science_angle += ("\n" if _science_angle else "") + _NOTATION_RULE
+            _science_angle += (("\n" if _science_angle else "")
+                               + _NOTATION_RULE + "\n" + _WORKED_PROBLEM_RULE)
         prompt = f"""اكتب البحث الفردي للطالب رقم {idx} في مشروع البكالوريا المصرية.
 المشروع: {title} | المادة: {subject} | اللغة: {lang}
 الطالب: {student} | سؤاله الفرعي: {question}{getattr(self, "_refs_block", "")}{_iv}{_angle_hint}{subject_guidance.guidance_for(subject, lang)}
@@ -1205,6 +1250,9 @@ class ResearchEngine:
             sec["role"] = "دور الطالب في الفريق"
         if not str(sec.get("executed_part") or "").strip():
             sec["executed_part"] = "الجزء المنفذ من البحث"
+        # المواد اللي فيها رياضيات: مسألة محلولة وحساب متحقق منه
+        if _is_math_subject(subject):
+            sec = self._ensure_correct_math(sec, prompt, _max_tok)
         return sec
 
     def _expand_individual(self, title, subject, lang, sec, target_words=None, single=False):
@@ -1213,6 +1261,8 @@ class ResearchEngine:
         existing = " ".join(sec.get("paragraphs") or []) + " " + " ".join(sec.get("key_points") or [])
         _t = int(target_words or 650)
         _t2 = _t + 150
+        _math_rule = ((_NOTATION_RULE + "\n" + _WORKED_PROBLEM_RULE)
+                      if _is_math_subject(subject) else "")
         _paras, _per = self._para_plan(_t, single=single)
         # فرق 2-6 بتفضل على «5-6 فقرات» زي ما هي.
         _shape = (f"{_paras} فقرات، كل فقرة {_per}-{_per + 30} كلمة"
@@ -1221,6 +1271,8 @@ class ResearchEngine:
 السؤال الفرعي: {question}
 النص الحالي ({self._words(existing)} كلمة):
 {existing}
+
+{_math_rule}
 
 المطلوب: إعادة كتابة البحث الفردي وتوسيعه ليصبح {_t}-{_t2} كلمة فعلياً ({_shape}) مع 5 نقاط أساسية.
 أرجع JSON فقط:
