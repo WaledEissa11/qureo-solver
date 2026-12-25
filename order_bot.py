@@ -103,6 +103,24 @@ MSG_CANCELLED = "اتلغى الطلب. لو حابب تبدأ من جديد ا�
 MSG_NOTHING_TO_CANCEL = "مفيش طلب شغال يتلغي. عايز تطلب؟ ابعت /طلب."
 MSG_HINT = "لطلب تنظيم بحث ابعت /طلب."
 
+# ردود تلقائية قصيرة على أسئلة الطلاب المتكررة (بالعامية، من غير رقم ولا رابط).
+MSG_AUTO_PRICE = ("بحث فردي (طالب واحد) بـ60 جنيه، وبحث جماعي (من 2 لـ5 طلاب) "
+                  "بـ300 جنيه، وكل المواد بنفس السعر.")
+MSG_AUTO_DURATION = "التسليم من 2 لـ3 أيام."
+MSG_AUTO_PAYMENT = "الدفع فودافون كاش قبل بدء الشغل."
+MSG_AUTO_HOWTO = "ابعت /طلب واختار الخدمة."
+MSG_AUTO_SERVICE = "بننظم البحث ونظبط المراجع والتنسيق والتسليم."
+
+# (اسم المجموعة، الكلمات، الرد). المطابقة بتاخد أطول كلمة مطابقة، فـ«كام يوم»
+# بتغلب «كام» اللي في مجموعة السعر.
+AUTO_REPLIES = (
+    ("price", ("بكام", "السعر", "سعر", "كام"), MSG_AUTO_PRICE),
+    ("duration", ("كام يوم", "المدة", "امتى", "تسليم", "هيتسلم"), MSG_AUTO_DURATION),
+    ("payment", ("الدفع", "ادفع", "فودافون", "كاش"), MSG_AUTO_PAYMENT),
+    ("howto", ("ازاي اطلب", "اطلب ازاي", "عايز بحث", "محتاج بحث"), MSG_AUTO_HOWTO),
+    ("service", ("بتعملوا ايه", "الخدمة", "بتنظموا ايه"), MSG_AUTO_SERVICE),
+)
+
 # رسايل التوكن. البوت هو اللي بيطلب التوكن بنفسه عشان مفيش شل ولا quoting.
 MSG_TOKEN_ASK = (
     "مفيش توكن صالح للبوت.\n"
@@ -510,6 +528,39 @@ def _answer(chat, st, text, username="", full_name=""):
     return MSG_HINT
 
 
+_AR_FOLD = str.maketrans({
+    "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ئ": "ي", "ؤ": "و",
+    "ة": "ه", "ک": "ك", "ﻻ": "لا",
+})
+_AR_TASHKEEL = re.compile(r"[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]")
+
+
+def _fold(text):
+    """تطبيع عربي: الهمزات والألف والياء والتاء المربوطة والحركات."""
+    text = _AR_TASHKEEL.sub("", str(text or ""))
+    text = text.translate(_AR_FOLD).lower()
+    text = re.sub(r"[^\w\s\u0600-\u06FF]", " ", text)
+    return " ".join(text.split())
+
+
+def auto_reply(text):
+    """رد تلقائي على سؤال متكرر، أو "" لو مش سؤال معروف.
+
+    أطول كلمة مطابقة هي اللي بتحكم، عشان «كام يوم» تروح للمدة مش للسعر،
+    ومجموعة واحدة بس بترد (مفيش تركيب ردود).
+    """
+    folded = _fold(text)
+    if not folded:
+        return ""
+    best_len, best_reply = 0, ""
+    for _name, words, reply in AUTO_REPLIES:
+        for word in words:
+            key = _fold(word)
+            if key and key in folded and len(key) > best_len:
+                best_len, best_reply = len(key), reply
+    return best_reply
+
+
 def reply_for(txt, chat=None, username="", full_name=""):
     """الرد على رسالة. بيرجّع نص، أو "" لو مفيش رد.
 
@@ -546,8 +597,11 @@ def reply_for(txt, chat=None, username="", full_name=""):
     if st:
         return _answer(chat, st, t, username=username, full_name=full_name)
 
-    # مفيش طلب شغال: منوجّهه للطلب. /start (زرار تيليجرام) وأي أمر تاني
-    # واخدين نفس الرد، ومفيش أي أمر إداري في البوت ده.
+    # مفيش طلب شغال: لو سؤال متكرر بنجاوب عليه، وإلا التوجيه.
+    # (الأوامر اتعالجت فوق، والطلب الشغال بياخد الرسالة كإجابة ومش بيوصل هنا.)
+    auto = auto_reply(t)
+    if auto:
+        return auto
     return MSG_HINT
 
 
