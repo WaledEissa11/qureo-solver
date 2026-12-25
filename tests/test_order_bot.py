@@ -101,17 +101,14 @@ class TestOrderHappyPath(unittest.TestCase):
             (556, "/order", "s2", "منى"),
             _press(556, "group", name="منى", username="s2"),
             (556, "منى حسن", "s2", "منى"),
-            (556, "01067267160", "s2", "منى"),
+            (556, "01098765432", "s2", "منى"),
             (556, "5", "s2", "منى"),
             (556, "اللغة العربية", "s2", "منى"),
         ])
-        thanks = [text for chat, text in sent if chat == "556" and "تم استلام طلبك" in text]
+        thanks = [text for chat, text in sent if chat == "556" and "وصلنا طلبك" in text]
         self.assertEqual(len(thanks), 1)
-        self.assertIn("تم استلام طلبك بنجاح!", thanks[0])
-        self.assertIn("• الاسم: منى حسن", thanks[0])
-        self.assertIn("• الرقم: 01067267160", thanks[0])
-        self.assertIn("• عدد الطلاب: 5", thanks[0])
-        self.assertIn("• المادة / الخدمة: اللغة العربية", thanks[0])
+        self.assertIn("أهلاً منى حسن، وصلنا طلبك الخاص بـ (اللغة العربية - 5 طلاب).", thanks[0])
+        self.assertIn("التكلفة: 300 جنيه", thanks[0])
         self.assertIn(order_bot.MSG_DONE_TAIL, thanks[0])
 
     def test_any_stranger_can_order(self):
@@ -135,7 +132,7 @@ class TestOrderValidation(unittest.TestCase):
             order_bot.reply_for("منى", chat=1)
             self.assertEqual(order_bot.reply_for("12345", chat=1), order_bot.MSG_BAD_PHONE)
             self.assertEqual(order_bot._order_get(1)["step"], "phone")
-            self.assertEqual(order_bot.reply_for("01067267160", chat=1),
+            self.assertEqual(order_bot.reply_for("01098765432", chat=1),
                              order_bot.MSG_ASK_COUNT)
             self.assertEqual(order_bot._order_get(1)["step"], "students")
 
@@ -143,7 +140,7 @@ class TestOrderValidation(unittest.TestCase):
         with _env():
             order_bot._order_start(2, "group")
             order_bot.reply_for("سارة", chat=2)
-            order_bot.reply_for("01011309881", chat=2)
+            order_bot.reply_for("01012345678", chat=2)
             for bad in ("0", "6", "عشرة", "99"):
                 self.assertEqual(order_bot.reply_for(bad, chat=2), order_bot.MSG_BAD_COUNT, bad)
                 self.assertEqual(order_bot._order_get(2)["step"], "students")
@@ -163,7 +160,7 @@ class TestOrderValidation(unittest.TestCase):
             self.assertEqual(order_bot.reply_for("/الغاء", chat=9), order_bot.MSG_CANCELLED)
             self.assertIsNone(order_bot._order_get(9))
             # اللي بعدها مش بيتحسب إجابة على سؤال قديم
-            self.assertEqual(order_bot.reply_for("01011309881", chat=9), order_bot.MSG_HINT)
+            self.assertEqual(order_bot.reply_for("01012345678", chat=9), order_bot.MSG_HINT)
 
     def test_cancel_without_an_order(self):
         with _env():
@@ -553,10 +550,10 @@ class TestServicesAndButtons(unittest.TestCase):
         with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
             order_bot._order_start(31, "single")
             self.assertEqual(order_bot.reply_for("منى", chat=31), order_bot.MSG_ASK_PHONE)
-            self.assertEqual(order_bot.reply_for("01011309881", chat=31),
+            self.assertEqual(order_bot.reply_for("01012345678", chat=31),
                              order_bot.MSG_ASK_SUBJECT, "الفردي مش بيسأل عن عدد الطلاب")
             done = order_bot.reply_for("اللغة العربية", chat=31)
-        self.assertIn("• عدد الطلاب: 1", done, "الفردي بيتكتب فيه 1")
+        self.assertIn("(اللغة العربية - 1 طلاب)", done, "الفردي بيتكتب فيه 1")
         self.assertIsNone(order_bot._order_get(31), "الطلب خلص: مفيش سؤال زيادة")
         msg = notify.call_args[0][0]
         self.assertIn("طلب بحث جديد — بحث فردي (60 جنيه)", msg)
@@ -568,54 +565,47 @@ class TestServicesAndButtons(unittest.TestCase):
         with _env():
             order_bot._order_start(41, "group")
             order_bot.reply_for("منى", chat=41)
-            order_bot.reply_for("01011309881", chat=41)
+            order_bot.reply_for("01012345678", chat=41)
             for bad in ("1", "6"):
                 self.assertEqual(order_bot.reply_for(bad, chat=41), order_bot.MSG_BAD_COUNT, bad)
                 self.assertEqual(order_bot._order_get(41)["step"], "students")
             self.assertEqual(order_bot.reply_for("2", chat=41), order_bot.MSG_ASK_SUBJECT)
             with mock.patch.object(order_bot, "_notify_owner", return_value=True):
-                self.assertIn("• عدد الطلاب: 2",
+                self.assertIn("(اللغة العربية - 2 طلاب)",
                               order_bot.reply_for("اللغة العربية", chat=41))
 
     def test_thank_you_copy_is_verbatim(self):
         text = order_bot.thank_you({"service": "group", "price": "300",
-                                    "name": "منى حسن", "phone": "01067267160",
+                                    "name": "منى حسن", "phone": "01098765432",
                                     "students": 3, "subject": "اللغة العربية"})
         self.assertEqual(text, (
-            "تم استلام طلبك بنجاح!\n"
-            "البيانات المسجلة:\n"
-            "• الاسم: منى حسن\n"
-            "• الرقم: 01067267160\n"
-            "• عدد الطلاب: 3\n"
-            "• المادة / الخدمة: اللغة العربية\n\n"
-            "السعر: 300 جنيه\n"
-            "التسليم: من 2 لـ3 أيام\n\n"
-            + order_bot.MSG_DONE_TAIL))
+            "أهلاً منى حسن، وصلنا طلبك الخاص بـ (اللغة العربية - 3 طلاب).\n"
+            "التكلفة: 300 جنيه\n"
+            "مدة التسليم: من 2 لـ3 أيام\n"
+            "طريقة الدفع: فودافون كاش على " + order_bot.VODAFONE_CASH_NUMBER + "\n\n"
+            "لو مناسب، ابعت الموضوع أو الدفعة لتأكيد الحجز."))
 
-    def test_thank_you_shows_the_price_of_the_chosen_service(self):
+    def test_thank_you_uses_the_price_of_the_chosen_service(self):
         single = order_bot.thank_you({"service": "single", "price": "60",
-                                      "name": "أحمد", "phone": "01011309881",
+                                      "name": "أحمد", "phone": "01012345678",
                                       "students": 1, "subject": "اللغة العربية"})
-        self.assertIn("السعر: 60 جنيه", single)
-        self.assertIn("• عدد الطلاب: 1", single)
-        self.assertEqual(order_bot.MSG_DELIVERY_LINE, "التسليم: من 2 لـ3 أيام")
+        self.assertIn("التكلفة: 60 جنيه", single)
+        self.assertIn("(اللغة العربية - 1 طلاب)", single)
+        self.assertEqual(order_bot.MSG_DELIVERY_LINE, "مدة التسليم: من 2 لـ3 أيام")
+        self.assertEqual(order_bot.MSG_PAYMENT_LINE,
+                         "طريقة الدفع: فودافون كاش على " + order_bot.VODAFONE_CASH_NUMBER)
+        self.assertTrue(order_bot.VODAFONE_CASH_NUMBER.isdigit())
+        self.assertEqual(len(order_bot.VODAFONE_CASH_NUMBER), 11)
+        # الرقم في order_bot.py وبس: التست مش بيكتب الرقم بنفسه
+        self.assertNotIn(order_bot.VODAFONE_CASH_NUMBER, __file__ and open(__file__, encoding="utf-8").read())
 
-    def test_payment_line_is_left_out_until_the_number_is_set(self):
-        data = {"service": "group", "price": "300", "name": "منى",
-                "phone": "01067267160", "students": 3, "subject": "اللغة العربية"}
-        with mock.patch.object(order_bot, "VODAFONE_CASH_NUMBER", ""):
-            self.assertNotIn("فودافون", order_bot.thank_you(data))
-            self.assertNotIn("الدفع:", order_bot.thank_you(data))
-        with mock.patch.object(order_bot, "VODAFONE_CASH_NUMBER", "01001234567"):
-            text = order_bot.thank_you(data)
-        self.assertIn("الدفع: فودافون كاش على 01001234567", text)
-        # السطر بيقعد مكانه الصح: بعد التسليم وقبل الجملة الأخيرة
-        self.assertLess(text.index("التسليم:"), text.index("الدفع:"))
-        self.assertLess(text.index("الدفع:"), text.index(order_bot.MSG_DONE_TAIL))
-        # الجملة الأخيرة ثابت لوحده: تغييرها من مكان واحد
-        self.assertEqual(order_bot.MSG_DONE_TAIL,
-                         "سنتواصل معك قريباً على تليجرام أو واتساب لتأكيد التفاصيل.")
-        self.assertNotIn("السعر", order_bot.MSG_DONE_TAIL)
+    def test_thank_you_has_no_leftovers_from_the_old_text(self):
+        text = order_bot.thank_you({"service": "group", "price": "300", "name": "منى",
+                                    "phone": "01098765432", "students": 3,
+                                    "subject": "اللغة العربية"})
+        self.assertNotIn("البيانات المسجلة", text)
+        self.assertNotIn("•", text)
+        self.assertEqual(text.count("التكلفة:"), 1)
 
     def test_prompts_are_the_exact_wording(self):
         self.assertEqual(order_bot.MSG_ASK_NAME, "اكتب اسمك بالكامل:")
@@ -633,7 +623,7 @@ class TestServicesAndButtons(unittest.TestCase):
                                                return_value=True) as notify:
                     order_bot._order_start(21, service)
                     order_bot.reply_for("منى", chat=21)
-                    order_bot.reply_for("01011309881", chat=21)
+                    order_bot.reply_for("01012345678", chat=21)
                     if count:
                         order_bot.reply_for(count, chat=21)
                     order_bot.reply_for("اللغة العربية", chat=21)
@@ -642,7 +632,7 @@ class TestServicesAndButtons(unittest.TestCase):
                 self.assertEqual(msg.splitlines()[0],
                                  "طلب بحث جديد — %s (%s جنيه)" % (short, price))
                 self.assertIn("الاسم: منى", msg)
-                self.assertIn("الرقم: 01011309881", msg)
+                self.assertIn("الرقم: 01012345678", msg)
                 self.assertIn("عدد الطلاب: " + (count or "1"), msg)
                 self.assertIn("المادة / الخدمة: اللغة العربية", msg)
                 self.assertIn("اليوزر: مفيش يوزر", msg)

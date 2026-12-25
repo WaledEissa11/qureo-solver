@@ -38,8 +38,6 @@ _ORDERS = {}
 # بيانات الخدمة اللي بتتقال للطالب.
 SERVICE_PRICE = "300"
 SERVICE_TEAM_MAX = 5
-OWNER_NAME = "وليد"
-OWNER_NUMBERS = ("01011309881", "01067267160")
 
 # ---------------------------------------------------------------- الرسايل
 
@@ -74,37 +72,31 @@ MSG_ASK_COUNT = "كم عدد الطلاب في البحث؟ (من 2 لـ5)"
 MSG_BAD_COUNT = "العدد لازم يكون من 2 لـ 5. اكتب العدد تاني."
 MSG_ASK_SUBJECT = "ما هي المادة أو اسم المشروع؟"
 # الجملة الأخيرة في رسالة الشكر ثابت لوحده عشان تتغير من مكان واحد.
-MSG_DONE_TAIL = "سنتواصل معك قريباً على تليجرام أو واتساب لتأكيد التفاصيل."
-
-MSG_DELIVERY_LINE = "التسليم: من 2 لـ3 أيام"
-
-# رقم فودافون كاش. فاضي لحد ما واليد يأكده: السطر بيتشال خالص بدل ما يتبعت
-# رقم مؤقت أو مكان فاضي للطالب.
-VODAFONE_CASH_NUMBER = ""
+MSG_DONE_TAIL = "لو مناسب، ابعت الموضوع أو الدفعة لتأكيد الحجز."
+MSG_DELIVERY_LINE = "مدة التسليم: من 2 لـ3 أيام"
+# رقم فودافون كاش: ثابت واحد هنا وبس. مفيش أي ملف تاني بيشاور عليه،
+# ومفيش أي خاصية مبنية عليه.
+VODAFONE_CASH_NUMBER = "01067267160"
+MSG_PAYMENT_LINE = "طريقة الدفع: فودافون كاش على " + VODAFONE_CASH_NUMBER
 
 
 def thank_you(data):
-    """رسالة الشكر بنص واليد: البيانات والسعر والتسليم وطريقة الدفع."""
+    """رسالة الشكر بنص واليد: المادة والعدد والسعر والتسليم وطريقة الدفع."""
     data = data or {}
     service = str(data.get("service") or DEFAULT_SERVICE)
     svc = SERVICES.get(service) or SERVICES[DEFAULT_SERVICE]
     price = str(data.get("price") or svc["price"])
-    lines = [
-        "تم استلام طلبك بنجاح!",
-        "البيانات المسجلة:",
-        "• الاسم: " + str(data.get("name") or ""),
-        "• الرقم: " + str(data.get("phone") or ""),
-        "• عدد الطلاب: " + str(data.get("students") or "1"),
-        "• المادة / الخدمة: " + str(data.get("subject") or ""),
-        "",
-        "السعر: " + price + " جنيه",
+    name = str(data.get("name") or "")
+    subject = str(data.get("subject") or "")
+    students = str(data.get("students") or "1")
+    return "\n".join([
+        "أهلاً " + name + "، وصلنا طلبك الخاص بـ (" + subject + " - " + students + " طلاب).",
+        "التكلفة: " + price + " جنيه",
         MSG_DELIVERY_LINE,
-    ]
-    number = str(VODAFONE_CASH_NUMBER or "").strip()
-    if number:
-        lines.append("الدفع: فودافون كاش على " + number)
-    lines += ["", MSG_DONE_TAIL]
-    return "\n".join(lines)
+        MSG_PAYMENT_LINE,
+        "",
+        MSG_DONE_TAIL,
+    ])
 MSG_CANCELLED = "اتلغى الطلب. لو حابب تبدأ من جديد ابعت /طلب."
 MSG_NOTHING_TO_CANCEL = "مفيش طلب شغال يتلغي. عايز تطلب؟ ابعت /طلب."
 MSG_HINT = "لطلب تنظيم بحث ابعت /طلب."
