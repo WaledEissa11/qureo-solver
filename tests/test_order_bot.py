@@ -354,7 +354,8 @@ class TestStartupIdentity(unittest.TestCase):
 
     def _run_main(self, urlopen_side_effect):
         buf = io.StringIO()
-        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": self.TOKEN}, clear=True), \
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": self.TOKEN,
+                                          "QUREO_TG_CHAT": "777"}, clear=True), \
                 mock.patch.object(order_bot.urllib.request, "urlopen",
                                   side_effect=urlopen_side_effect), \
                 mock.patch.object(order_bot.threading, "Thread") as thread, \
@@ -546,7 +547,7 @@ class TestServicesAndButtons(unittest.TestCase):
 
     def test_unrelated_text_goes_to_the_owner_with_an_ack(self):
         with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
-            self.assertEqual(order_bot.reply_for("السلام عليكم", chat=63),
+            self.assertEqual(order_bot.reply_for("فيه حاجة تانية؟", chat=63),
                              order_bot.MSG_QUESTION_ACK)
         self.assertEqual(notify.call_count, 1)
 
@@ -630,7 +631,7 @@ class TestServicesAndButtons(unittest.TestCase):
         with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True):
             for cmd in ("/site", "/stats", "/count", "/الموقع", "/start2"):
                 self.assertEqual(order_bot.reply_for(cmd, chat=82), order_bot.MSG_HINT, cmd)
-            self.assertEqual(order_bot.reply_for("السلام عليكم", chat=82),
+            self.assertEqual(order_bot.reply_for("فيه حاجة تانية؟", chat=82),
                              order_bot.MSG_QUESTION_ACK)
 
     def test_command_menu_is_registered_with_setmycommands(self):
@@ -884,7 +885,7 @@ class TestAutoReplies(unittest.TestCase):
         """مفيش وعود بمراجعة أو استرداد أو خصم أو ضمان أو مدة غير 2-3 أيام."""
         forbidden = ("استرداد", "استرجاع", "ضمان", "خصم", "مجانا", "مجانًا",
                      "تعديلات", "مراجعة مجانية", "فلوسك")
-        replies = [reply for _n, _w, reply in order_bot.AUTO_REPLIES]
+        replies = [reply for _n, _w, reply in order_bot.AUTO_REPLIES if reply]
         for reply in replies:
             for word in forbidden:
                 self.assertNotIn(word, reply, reply)
@@ -894,6 +895,8 @@ class TestAutoReplies(unittest.TestCase):
 
     def test_only_the_payment_answer_carries_the_number(self):
         for name, _w, reply in order_bot.AUTO_REPLIES:
+            if not reply:
+                continue  # مجموعة التحية ردها الترحيب نفسه
             if name == "payment":
                 self.assertEqual(reply.count(order_bot.VODAFONE_CASH_NUMBER), 1)
             else:
@@ -978,6 +981,163 @@ class TestAutoReplies(unittest.TestCase):
         self.assertEqual(notify.call_count, 0, "التوجيه من غير إزعاج")
 
 
+class TestGreetings(unittest.TestCase):
+    """التحية بترد بالترحيب، ومش بتزعج صاحب المشروع."""
+
+    def setUp(self):
+        order_bot._ORDERS.clear()
+        self.addCleanup(order_bot._ORDERS.clear)
+
+    def test_greetings_answer_with_the_welcome(self):
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            for q in ("السلام عليكم", "سلام عليكم", "اهلا", "أهلا", "هاي", "hi",
+                      "hello", "صباح الخير", "مساء الخير", "ازيك", "إزيك", "عامل ايه"):
+                self.assertEqual(order_bot.reply_for(q, chat=300, full_name="سارة أحمد"),
+                                 order_bot.welcome_text("سارة أحمد"), q)
+        self.assertEqual(notify.call_count, 0, "التحية مش سؤال: مفيش إشعار")
+
+    def test_greetings_carry_the_service_buttons(self):
+        for q in ("السلام عليكم", "hi"):
+            self.assertEqual(order_bot.buttons_for(q), order_bot.welcome_buttons(), q)
+
+    def test_a_greeting_mid_order_is_an_answer(self):
+        with _env():
+            order_bot._order_start(301, "group")
+            self.assertEqual(order_bot.reply_for("السلام عليكم", chat=301),
+                             order_bot.MSG_ASK_PHONE)
+            self.assertEqual(order_bot._order_get(301)["data"]["name"], "السلام عليكم")
+
+
+class TestAdminButtons(unittest.TestCase):
+    """أزرار الإدارة تحت إشعار الطلب: لصاحب المشروع بس، ومرة واحدة."""
+
+    OWNER = "777"
+
+    def setUp(self):
+        order_bot._ORDERS.clear()
+        order_bot._ORDER_STATES.clear()
+        order_bot._ORDER_COUNTER[0] = 0
+        self.addCleanup(order_bot._ORDER_STATES.clear)
+        self.cfg = mock.patch.object(order_bot, "_cfg", return_value=("tok", self.OWNER))
+        self.cfg.start()
+        self.addCleanup(self.cfg.stop)
+
+    def _order(self, chat="555"):
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            order_bot._order_start(chat, "single")
+            order_bot.reply_for("منى", chat=chat)
+            order_bot.reply_for("01012345678", chat=chat)
+            order_bot.reply_for("اللغة العربية", chat=chat)
+        order_id = list(order_bot._ORDER_STATES)[-1]
+        return order_id, notify
+
+    def _press(self, order_id, action, sender=None):
+        sent = []
+        cb = {"id": "cb1", "data": "adm:%s:%s" % (action, order_id),
+              "from": {"id": int(sender or self.OWNER)},
+              "message": {"chat": {"id": int(self.OWNER)}}}
+        with mock.patch.object(order_bot, "_api", return_value={"ok": True}):
+            result = order_bot.handle_callback("tok", cb,
+                                               send=lambda *a, **k: sent.append(a))
+        return result, sent
+
+    def test_notification_carries_the_three_admin_buttons(self):
+        order_id, notify = self._order()
+        buttons = notify.call_args[0][1]
+        labels = [row[0]["text"] for row in buttons]
+        self.assertEqual(labels, ["تأكيد التحويل", "رفض التحويل", "تم التسليم"])
+        for row in buttons:
+            self.assertEqual(row[0]["callback_data"].split(":")[2], order_id)
+
+    def test_only_the_owner_can_act(self):
+        order_id, _ = self._order()
+        result, sent = self._press(order_id, "paid", sender="999")
+        self.assertEqual(result, "")
+        self.assertEqual(sent, [])
+        self.assertEqual(order_bot._ORDER_STATES[order_id]["state"], "new")
+
+    def test_confirm_sends_exactly_one_student_message(self):
+        order_id, _ = self._order()
+        result, sent = self._press(order_id, "paid")
+        self.assertEqual(result, "paid")
+        self.assertEqual(len(sent), 2, sent)  # الطالب + تأكيد لصاحب المشروع
+        student = [c for c in sent if str(c[1]) == "555"]
+        self.assertEqual(len(student), 1)
+        self.assertEqual(student[0][2], order_bot.MSG_STUDENT_PAID)
+        self.assertEqual(order_bot._ORDER_STATES[order_id]["state"], "paid")
+
+    def test_reject_sends_the_rejection_once(self):
+        order_id, _ = self._order()
+        result, sent = self._press(order_id, "rejected")
+        self.assertEqual(result, "rejected")
+        student = [c for c in sent if str(c[1]) == "555"]
+        self.assertEqual(len(student), 1)
+        self.assertEqual(student[0][2], order_bot.MSG_STUDENT_REJECTED)
+
+    def test_repeat_press_is_a_no_op(self):
+        order_id, _ = self._order()
+        self._press(order_id, "paid")
+        result, sent = self._press(order_id, "paid")
+        self.assertEqual(result, "")
+        self.assertEqual(sent, [], "الضغطة التانية مبعتناش حاجة تاني")
+        self.assertEqual(order_bot._ORDER_STATES[order_id]["state"], "paid")
+
+    def test_delivered_closes_the_order_and_cannot_go_backwards(self):
+        order_id, _ = self._order()
+        self._press(order_id, "paid")
+        result, sent = self._press(order_id, "delivered")
+        self.assertEqual(result, "delivered")
+        self.assertEqual(len(sent), 1, "مفيش رسالة طالب للتسليم، بس تأكيد لصاحب المشروع")
+        self.assertIn("اتقفل", sent[0][2])
+        self.assertEqual(order_bot._ORDER_STATES[order_id]["state"], "delivered")
+        # مفيش رجوع: مرفوض بعد التسليم أو دفع تاني
+        for action in ("paid", "rejected", "delivered"):
+            result, sent = self._press(order_id, action)
+            self.assertEqual(result, "", action)
+            self.assertEqual(sent, [], action)
+
+    def test_unknown_order_id_is_refused(self):
+        result, sent = self._press("ORD-9999", "paid")
+        self.assertEqual(result, "")
+        self.assertEqual(sent, [])
+
+    def _boot(self, admin):
+        """تشغيل main() بآي دي إدارة معيّن، من غير أي شبكة."""
+        token = "123456789:" + "A" * 35
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"ORDER_BOT_TOKEN": token,
+                                          "QUREO_TG_CHAT": admin}, clear=True), \
+                mock.patch.object(order_bot, "_cfg", return_value=(token, admin)), \
+                mock.patch.object(order_bot, "_api", return_value={
+                    "ok": True, "result": {"username": "BahthLabEgBot"}}), \
+                mock.patch.object(order_bot, "register_commands", return_value=True), \
+                mock.patch.object(order_bot.threading, "Thread"), \
+                redirect_stdout(buf):
+            code = order_bot.main()
+        return code, buf.getvalue()
+
+    def test_startup_fails_loudly_without_the_owner_chat(self):
+        code, out = self._boot("")
+        self.assertEqual(code, 1)
+        self.assertIn(order_bot.MSG_NO_OWNER_CHAT, out)
+
+    def test_startup_refuses_a_non_numeric_admin_id(self):
+        for bad in ("abc", "sara", "77 7"):
+            code, out = self._boot(bad)
+            self.assertEqual(code, 1, bad)
+            self.assertIn(order_bot.MSG_BAD_ADMIN_ID, out, bad)
+
+    def test_startup_refuses_the_bots_own_id_as_admin(self):
+        code, out = self._boot("123456789")  # آي دي البوت من التوكن
+        self.assertEqual(code, 1)
+        self.assertIn(order_bot.MSG_BAD_ADMIN_ID, out)
+
+    def test_startup_accepts_the_real_owner_id(self):
+        code, out = self._boot("777")
+        self.assertEqual(code, 0, out)
+        self.assertIn("order_bot شغال كـ @BahthLabEgBot", out)
+
+
 class TestNoLinksAnywhere(unittest.TestCase):
     """قاعدة صاحب المشروع: البوت مبيخرجش منه أي رابط لأي حد، في أي رسالة."""
 
@@ -1045,7 +1205,7 @@ class TestOrderBotLeaksNothing(unittest.TestCase):
 
     def test_plain_text_from_a_stranger_gets_no_site_details(self):
         with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True):
-            out = order_bot.reply_for("السلام عليكم", chat=43)
+            out = order_bot.reply_for("فيه حاجة تانية؟", chat=43)
         self.assertEqual(out, order_bot.MSG_QUESTION_ACK)
         self.assertNotIn("http", out)
 
