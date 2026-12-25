@@ -54,7 +54,19 @@ def pdf_cache_path(task_id, template="ministry"):
     except Exception:
         return None
     safe = "".join(c for c in str(task_id) if c.isalnum() or c in "-_")[:60]
-    return os.path.join(d, safe + "_" + str(template)[:20] + ".pdf")
+    # template بييجي من ?template= في الرابط، فبينضف بنفس طريقة task_id —
+    # من غير كده ممكن يدخّل مسار كامل جوه اسم الملف.
+    safe_tpl = "".join(c for c in str(template) if c.isalnum() or c in "-_")[:20]
+    path = os.path.join(d, safe + "_" + safe_tpl + ".pdf")
+    # تحقق أخير: الملف لازم يفضل جوه مجلد الكاش، وإلا مفيش مسار.
+    try:
+        root = os.path.realpath(d)
+        real = os.path.realpath(path)
+        if os.path.commonpath([root, real]) != root:
+            return None
+    except (ValueError, OSError):
+        return None
+    return path
 
 
 def prebuild_pdf(task_id, result, delay=3.0):

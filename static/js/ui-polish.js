@@ -27,7 +27,11 @@
     /* اللمعة كانت animation لا نهائي على كل عنوان — ده كان بيخلي الموبايل
        يعيد الرسم ٦٠ مرة في الثانية طول الوقت. التدرّج الذهبي نفسه فضل زي
        ما هو، بس من غير الحركة اللانهائية. */
+    /* اللمعة الذهبية دي لعناصر الواجهة بس. ورقة البحث (.a4) عناوينها
+       لونها الأصلي من style.css (#0f5257)، والقاعدة العامة كانت بتخليها
+       ذهبية — ده كان بيغيّر شكل البحث المطبوع. */
     'h1,h2,h3,.gold,.gold-text,#mrwl-brand,.mg-brand{background-image:linear-gradient(90deg,#f6e3a1,#e8b84b 40%,#fff3c4 55%,#d9a63a 75%)!important;background-size:100% 100%!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important}',
+    '.a4 h1,.a4 h2,.a4 h3{background-image:none!important;background-clip:border-box!important;-webkit-background-clip:border-box!important;-webkit-text-fill-color:currentColor!important}',
     '@keyframes bhCaret{0%,49%{opacity:1}50%,100%{opacity:0}}',
     
   ].join('');

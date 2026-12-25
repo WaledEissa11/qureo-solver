@@ -629,32 +629,35 @@ class ResearchEngine:
             if intro_short:
                 emit(cur, total_steps, "توسيع المقدمة...")
                 try:
-                    txt = self._expand_text("المقدمة المشتركة", master.get("introduction", ""), 400, subject)
+                    txt = self._expand_text("المقدمة المشتركة", master.get("introduction", ""), 400, subject, lang)
                     if txt: master["introduction"] = txt
                 except QuotaExhausted:
                     warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
                     break
-                except Exception: pass
+                except Exception as _e:
+                    warnings.append(f"تعذر توسيع المقدمة ({_e}) — تم الاحتفاظ بالنص الأصلي.")
 
             if concl_short:
                 emit(cur, total_steps, "توسيع الخلاصة...")
                 try:
-                    txt = self._expand_text("الخلاصة والنتائج والتوصيات", master.get("conclusion", ""), 400, subject)
+                    txt = self._expand_text("الخلاصة والنتائج والتوصيات", master.get("conclusion", ""), 400, subject, lang)
                     if txt: master["conclusion"] = txt
                 except QuotaExhausted:
                     warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
                     break
-                except Exception: pass
+                except Exception as _e:
+                    warnings.append(f"تعذر توسيع الخلاصة ({_e}) — تم الاحتفاظ بالنص الأصلي.")
 
             if prac_short:
                 emit(cur, total_steps, "توسيع التطبيق العملي...")
                 try:
-                    txt = self._expand_practical(title, subject, master.get("practical_application", ""))
+                    txt = self._expand_practical(title, subject, master.get("practical_application", ""), lang)
                     if txt: master["practical_application"] = txt
                 except QuotaExhausted:
                     warnings.append("توقف التوسيع التلقائي بسبب نفاد الرصيد؛ تم الاحتفاظ بالأقسام المكتملة.")
                     break
-                except Exception: pass
+                except Exception as _e:
+                    warnings.append(f"تعذر توسيع التطبيق العملي ({_e}) — تم الاحتفاظ بالنص الأصلي.")
 
             cur += 1
             if cur >= total_steps:
@@ -669,7 +672,9 @@ class ResearchEngine:
             from content_guard import (find_fabricated_claims as _fab,
                                        strip_fabricated_sentences as _strip)
             _prac = str(master.get("practical_application") or "")
-            if _fab(_prac):
+            # الحارس ده للنتايج اللي النموذج اخترعها. لو الطالب كتب أرقامه
+            # الحقيقية بنفسه (practical_data)، فمسحها معناه مسح شغله.
+            if _fab(_prac) and not _practical_data:
                 _clean, _removed = _strip(_prac)
                 if _clean:
                     master["practical_application"] = _clean
@@ -1141,7 +1146,9 @@ class ResearchEngine:
         new_sec["word_count"] = self._count_sec_words(new_sec)
         return new_sec
 
-    def _expand_text(self, kind, current_text, target_words=400, subject=""):
+    def _expand_text(self, kind, current_text, target_words=400, subject="", lang=""):
+        # lang بيتحط في توجيه المادة جوه الـprompt — من غير ما يكون باراميتر
+        # كان الـf-string بيرمي NameError وبيتبلع في except Exception عند الاستدعاء.
         prompt = f"""لدينا نص بعنوان ({kind}) في مشروع بحثي، وعدد كلماته الحالي {self._words(current_text)} كلمة.{subject_guidance.guidance_for(subject, lang)}
 النص الحالي:
 {current_text}
@@ -1152,7 +1159,8 @@ class ResearchEngine:
         res = self._call(prompt, 2400, ["text"])
         return (res.get("text") or "").strip()
 
-    def _expand_practical(self, title, subject, current_practical):
+    def _expand_practical(self, title, subject, current_practical, lang=""):
+        # نفس الحكاية: lang مستخدم في الـf-string وجاي من مكان الاستدعاء.
         prompt = f"""لدينا قسم "التطبيق العملي" في مشروع بحثي بعنوان ({title}) لمادة {subject}.{subject_guidance.guidance_for(subject, lang)}
 النص الحالي ({self._words(current_practical)} كلمة):
 {current_practical}
