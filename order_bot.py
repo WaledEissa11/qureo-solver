@@ -1,0 +1,335 @@
+# -*- coding: utf-8 -*-
+"""order_bot.py — بوت استقبال طلبات تنظيم البحث (بوت مستقل تمامًا).
+
+بوت تاني خالص غير tg_bot: ليه توكنه الخاص، ومفتوح لأي حد عشان الطلاب اللي
+مالهمش علاقة بالموقع يقدروا يطلبوا. مفيش فيه أي حاجة عن الموقع أو الإحصائيات
+أو أي أمر إداري، ومش بيستورد tg_bot ولا بيشاركه التوكن.
+
+الإعدادات (من البيئة أو ~/.bahthlab.env):
+    ORDER_BOT_TOKEN   توكن البوت (أو QUREO_ORDER_BOT_TOKEN)
+    QUREO_TG_CHAT     شات صاحب المشروع اللي بيوصله الطلب
+
+التشغيل:
+    python3 order_bot.py
+"""
+import json
+import os
+import threading
+import time
+import urllib.request
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+ENV_PATH = os.path.expanduser("~/.bahthlab.env")
+
+# الطلب بيقعد مستني 20 دقيقة، وبعدها بيتشال عشان طلب نصّه ميكملش يفضل معلّق.
+ORDER_TTL_SECONDS = 20 * 60
+
+# الشاتات اللي بيتخزن فيها الطلبات وهي شغالة: chat_id (نص) -> {"step", "data", "ts"}
+_ORDERS = {}
+
+# بيانات الخدمة اللي بتتقال للطالب.
+SERVICE_PRICE = "300"
+SERVICE_TEAM_MAX = 5
+OWNER_NAME = "وليد"
+OWNER_NUMBERS = ("01011309881", "01067267160")
+
+# ---------------------------------------------------------------- الرسايل
+
+MSG_START = (
+    "أهلاً بيك في BahthLab 👑\n"
+    "بنظّم البحث: الهيكل والمقدمة والخلاصة والمراجع والتنسيق النهائي. "
+    "مش بنكتب البحث بدالك.\n"
+    "السعر: 300 جنيه لفريق لحد 5 طلاب.\n\n"
+    "ابعت اسمك عشان نبدأ."
+)
+MSG_ASK_NAME = "ابعت اسمك عشان نكمل."
+MSG_ASK_PHONE = "ابعت رقم الموبايل بتاعك (مثال: 01012345678)."
+MSG_BAD_PHONE = "الرقم ده مش شكله رقم موبايل. ابعته تاني بالشكل ده: 01012345678."
+MSG_ASK_COUNT = "عدد الطلاب في الفريق؟ (من 1 لـ 5)"
+MSG_BAD_COUNT = "العدد لازم يكون من 1 لـ 5. اكتب العدد تاني."
+MSG_ASK_SUBJECT = "اكتب عنوان البحث أو المادة."
+MSG_BAD_SUBJECT = "اكتب عنوان البحث أو المادة."
+MSG_DONE = (
+    "تم استلام طلبك ✅\n"
+    "هنتواصل معاك على الرقم اللي بعتّه في أقرب وقت.\n"
+    "شكراً لثقتك 🙏\n"
+    + OWNER_NAME + "\n"
+    + " أو ".join(OWNER_NUMBERS)
+)
+MSG_CANCELLED = "اتلغى الطلب. لو حابب تبدأ من جديد ابعت /طلب."
+MSG_NOTHING_TO_CANCEL = "مفيش طلب شغال يتلغي. عايز تطلب؟ ابعت /طلب."
+MSG_HINT = "لطلب تنظيم بحث ابعت /طلب."
+
+START_COMMANDS = ("/طلب", "/order")
+CANCEL_COMMANDS = ("/الغاء", "/cancel")
+
+# خطوات الطلب بالترتيب: كل خطوة بتحفظ مفتاح في data وبتسأل سؤالها.
+_STEPS = ("name", "phone", "students", "subject")
+
+
+# ---------------------------------------------------------------- الإعدادات
+
+
+def _read_env(path=None):
+    out = {}
+    try:
+        with open(path or ENV_PATH, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip().strip('"').strip("'")
+    except Exception:
+        pass
+    return out
+
+
+def load_env_file(path=None):
+    """بيحمّل ملف الإعدادات (~/.bahthlab.env) في os.environ عند التشغيل.
+
+    كده `python3 order_bot.py` بيشتغل من غير ما تعمل source للملف الأول.
+    المفاتيح اللي موجودة في البيئة بتفضل زي ما هي (الشل هو الأول)، ومفيش أي
+    قيمة بتتطبع. بيرجّع عدد المفاتيح اللي اتضافت.
+    """
+    added = 0
+    for key, value in _read_env(path).items():
+        if key and key not in os.environ:
+            os.environ[key] = value
+            added += 1
+    return added
+
+
+def _cfg():
+    """(توكن البوت، شات صاحب المشروع)."""
+    env = _read_env()
+    token = (os.getenv("ORDER_BOT_TOKEN", "").strip()
+             or os.getenv("QUREO_ORDER_BOT_TOKEN", "").strip()
+             or env.get("ORDER_BOT_TOKEN", "").strip()
+             or env.get("QUREO_ORDER_BOT_TOKEN", "").strip())
+    chat = (os.getenv("QUREO_TG_CHAT", "").strip()
+            or env.get("QUREO_TG_CHAT", "").strip())
+    return token, chat
+
+
+def _send(token, chat, text):
+    data = json.dumps({"chat_id": chat, "text": text,
+                       "disable_web_page_preview": True}).encode()
+    req = urllib.request.Request(
+        "https://api.telegram.org/bot" + token + "/sendMessage",
+        data=data, headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=20).read()
+
+
+def _notify_owner(text):
+    """بيبعت الطلب لصاحب المشروع. بيرجّع True لو اتبعت فعلًا."""
+    token, chat = _cfg()
+    if not token or not chat:
+        return False
+    try:
+        _send(token, chat, text)
+        return True
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------- حالة الطلب
+
+
+def _order_get(chat, now=None):
+    """الطلب الشغال للشات ده، أو None لو مفيش أو خلص وقته."""
+    key = str(chat)
+    st = _ORDERS.get(key)
+    if not st:
+        return None
+    now = time.time() if now is None else now
+    if now - float(st.get("ts") or 0) > ORDER_TTL_SECONDS:
+        _ORDERS.pop(key, None)
+        return None
+    st["ts"] = now
+    return st
+
+
+def _order_reset(chat):
+    _ORDERS.pop(str(chat), None)
+
+
+def _order_start(chat):
+    _ORDERS[str(chat)] = {"step": "name", "data": {}, "ts": time.time()}
+
+
+def _digits_only(text):
+    """أرقام عربية أو إنجليزية بس، مع تحويل الأرقام العربية لإنجليزية."""
+    table = {ord(c): str(i) for i, c in enumerate("٠١٢٣٤٥٦٧٨٩")}
+    table.update({ord(c): str(i) for i, c in enumerate("۰۱۲۳۴۵۶۷۸۹")})
+    s = str(text or "").translate(table)
+    return "".join(c for c in s if c.isdigit())
+
+
+def clean_phone(text):
+    """رقم موبايل مصري: 10-13 رقم بعد التنضيف، و+20 أو 0020 بيتحولوا لـ0."""
+    raw = str(text or "").strip()
+    digits = _digits_only(raw)
+    if not digits:
+        return ""
+    if digits.startswith("00"):
+        digits = digits[2:]
+    if digits.startswith("20") and len(digits) > 11:
+        digits = "0" + digits[2:]
+    if not (10 <= len(digits) <= 13):
+        return ""
+    return digits
+
+
+def clean_count(text):
+    """عدد الطلاب 1-5، أو 0 لو مش رقم في المدى."""
+    digits = _digits_only(text)
+    if not digits:
+        return 0
+    try:
+        n = int(digits)
+    except ValueError:
+        return 0
+    return n if 1 <= n <= SERVICE_TEAM_MAX else 0
+
+
+def _order_text(chat, data, username="", full_name=""):
+    """رسالة الطلب اللي بتوصل لصاحب المشروع."""
+    who = ("@" + username) if username else "(مفيش يوزر)"
+    name = (full_name or "").strip()
+    if name:
+        who += " " + name
+    return (
+        "📥 طلب جديد\n\n"
+        "الاسم: " + str(data.get("name") or "") + "\n"
+        "الموبايل: " + str(data.get("phone") or "") + "\n"
+        "عدد الطلاب: " + str(data.get("students") or "") + "\n"
+        "العنوان/المادة: " + str(data.get("subject") or "") + "\n\n"
+        "الشات: " + str(chat) + "\n"
+        "المستخدم: " + who + "\n"
+        "الوقت: " + time.strftime("%Y-%m-%d %H:%M")
+    )
+
+
+# ---------------------------------------------------------------- المحادثة
+
+
+def _answer(chat, st, text, username="", full_name=""):
+    """بيدفع إجابة الطالب خطوة لقدام، ويرجّع الرد اللي هيتبعتله."""
+    step = st["step"]
+    data = st["data"]
+
+    if step == "name":
+        name = " ".join(str(text or "").split())[:80]
+        if not name:
+            return MSG_ASK_NAME
+        data["name"] = name
+        st["step"] = "phone"
+        return MSG_ASK_PHONE
+
+    if step == "phone":
+        phone = clean_phone(text)
+        if not phone:
+            return MSG_BAD_PHONE
+        data["phone"] = phone
+        st["step"] = "students"
+        return MSG_ASK_COUNT
+
+    if step == "students":
+        n = clean_count(text)
+        if not n:
+            return MSG_BAD_COUNT
+        data["students"] = n
+        st["step"] = "subject"
+        return MSG_ASK_SUBJECT
+
+    if step == "subject":
+        subject = " ".join(str(text or "").split())[:300]
+        if not subject:
+            return MSG_BAD_SUBJECT
+        data["subject"] = subject
+        _order_reset(chat)
+        _notify_owner(_order_text(chat, data, username=username, full_name=full_name))
+        return MSG_DONE
+
+    _order_reset(chat)
+    return MSG_HINT
+
+
+def reply_for(txt, chat=None, username="", full_name=""):
+    """الرد على رسالة. بيرجّع نص، أو "" لو مفيش رد.
+
+    البوت ده مفتوح لأي حد (طلبات)، ومفيش فيه أوامر إدارية ولا أي حاجة عن
+    الموقع أو الإحصائيات.
+    """
+    t = str(txt or "").strip()
+    low = t.lower()
+
+    if low in START_COMMANDS:
+        _order_start(chat)
+        return MSG_START
+
+    if low in CANCEL_COMMANDS:
+        had = _order_get(chat) is not None
+        _order_reset(chat)
+        return MSG_CANCELLED if had else MSG_NOTHING_TO_CANCEL
+
+    st = _order_get(chat) if chat is not None else None
+    if st:
+        return _answer(chat, st, t, username=username, full_name=full_name)
+
+    # مفيش طلب شغال: منوجّهه للطلب. /start (زرار تيليجرام) وأي أمر تاني
+    # واخدين نفس الرد، ومفيش أي أمر إداري في البوت ده.
+    return MSG_HINT
+
+
+def _loop():
+    token, _ = _cfg()
+    if not token:
+        return
+    offset = 0
+    while True:
+        try:
+            url = ("https://api.telegram.org/bot" + token +
+                   "/getUpdates?timeout=25&offset=" + str(offset))
+            raw = urllib.request.urlopen(url, timeout=40).read().decode()
+            res = json.loads(raw)
+            for u in res.get("result", []):
+                offset = int(u.get("update_id", 0)) + 1
+                msg = u.get("message") or u.get("edited_message") or {}
+                chat = (msg.get("chat") or {}).get("id")
+                txt = (msg.get("text") or "").strip()
+                if not chat:
+                    continue
+                sender = msg.get("from") or {}
+                try:
+                    out = reply_for(txt, chat=chat,
+                                    username=str(sender.get("username") or ""),
+                                    full_name=" ".join(
+                                        p for p in (sender.get("first_name"),
+                                                    sender.get("last_name")) if p))
+                    if out:
+                        _send(token, chat, out)
+                except Exception:
+                    pass
+        except Exception:
+            time.sleep(5)
+
+
+def start():
+    load_env_file()
+    token, _ = _cfg()
+    if not token:
+        return
+    threading.Thread(target=_loop, daemon=True).start()
+
+
+if __name__ == "__main__":
+    load_env_file()
+    if not _cfg()[0]:
+        print("مفيش ORDER_BOT_TOKEN في ~/.bahthlab.env ولا في البيئة — البوت مش هيشتغل.")
+    else:
+        start()
+        print("order_bot شغال.")
+    while True:
+        time.sleep(3600)
