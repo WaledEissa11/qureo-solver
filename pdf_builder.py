@@ -339,9 +339,16 @@ def build_pdf_bytes(data):
     para(_t("المراجع والمصادر", "References"), 18, 10, _dir(), (15, 82, 87), after=4)
     _flags = data.get("reference_flags") or []
     if _flags:
+        _rc = data.get("reference_check") or {}
         _v = sum(1 for f in _flags if f == "verified")
-        para(_t(f"روابط المصادر اللي اتفتحت آليًا: {_v} من {len(_flags)} — الباقي افتحه بنفسك قبل التسليم",
-             f"Source links checked automatically: {_v} of {len(_flags)} — open the rest yourself before submitting"), 10.5, 6, _dir(), (100, 116, 139), after=2)
+        _total = max(int(_rc.get("candidates") or 0), _v, len(_flags))
+        _note_ar = (f"روابط المصادر اللي اتفتحت آليًا: {_v} من {_total} — كل مرجع اتفتح واتطابق عنوانه"
+                    if _v >= _total else
+                    f"روابط المصادر اللي اتفتحت آليًا: {_v} من {_total} — الباقي افتحه بنفسك قبل التسليم")
+        _note_en = (f"Source links checked automatically: {_v} of {_total} — every listed reference was opened and its title matched"
+                    if _v >= _total else
+                    f"Source links checked automatically: {_v} of {_total} — open the rest yourself before submitting")
+        para(_t(_note_ar, _note_en), 10.5, 6, _dir(), (100, 116, 139), after=2)
     for i, ref in enumerate(data.get("references") or [], 1):
         _mark = _t("  (محتاج مراجعة)", "  (needs review)") if (_flags and i - 1 < len(_flags) and _flags[i - 1] == "needs_check") else ""
         _ref_str = str(ref or "")

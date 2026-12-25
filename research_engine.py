@@ -754,12 +754,19 @@ class ResearchEngine:
         _check_sources = _setting_on(_spec_context().get("check_sources", "1"))
         master["references"] = dedupe(master.get("references") or [])
         if _check_sources:
-            emit(cur, total_steps, "التحقق من المصادر (DOI / الروابط)...")
-            check = check_references(master["references"])
+            emit(cur, total_steps, "التحقق من المصادر (كل رابط بيتفتح وبيتطابق عنوانه)...")
+            import reference_verify as _refv
+            if getattr(self, "_ref_cache", None) is None:
+                self._ref_cache = {}
+            check = _refv.verify_references(
+                master["references"], topic=title, subject=subject, lang=lang,
+                cache=self._ref_cache)
         else:
             emit(cur, total_steps, "التحقق من المصادر مقفول من الإعدادات — المراجع هتتسلم زي ما هي.")
             check = {"mode": "off", "verified": [], "no_locator": [], "dropped": [],
-                     "errored": [], "blocked": [], "details": [], "errors": 0}
+                     "errored": [], "blocked": [], "details": [], "errors": 0,
+                     "candidates": len(master["references"]), "topped_up": [],
+                     "content_verified": 0}
             warnings.append("التحقق من المصادر مقفول من الإعدادات — راجع كل مرجع بنفسك قبل التسليم.")
         dropped_total = len(check["dropped"])
         # المراجع المرفوضة آليًا (403/429/5xx) بتتجمّع من كل الجولات، عشان
@@ -768,49 +775,41 @@ class ResearchEngine:
         # لا نطلب من النموذج اختراع بدائل عند فشل رابط؛ المراجع غير القابلة
         # للوصول تبقى ظاهرة للمستخدم وتحتاج تحققًا يدويًا.
         if check["mode"] == "checked":
-            # لا نحذف مرجعًا من مخرجات الطالب بسبب فشل HTTP؛ نعلّمه للمراجعة.
-            dropped_refs = []
-            master["references"] = dedupe(check["verified"] + check["no_locator"]
-                                           + (check.get("errored") or [])
-                                           + blocked_all)
+            # المراجع غير المتحققة بتتشال من القايمة بدل ما تتسلم بعلامة «محتاج
+            # مراجعة». مفيش بدائل من الموديل: التكميل من قواعد بيانات حقيقية بس.
+            master["references"] = dedupe(check["verified"])
+            if check.get("topped_up"):
+                warnings.append(
+                    f"اتضاف {len(check['topped_up'])} مرجع من قواعد بيانات حقيقية "
+                    "بعد ما اتشال اللي مش متحقق.")
             if dropped_total:
-                warnings.append(f"تم حذف/اتشال {dropped_total} مرجع/رابط لم يمكن الوصول إليه (404) بعد الفحص الآلي؛ لم يتم حذف أي مرجع آخر.")
-            if check["no_locator"]:
-                warnings.append(f"{len(check['no_locator'])} مرجع بدون رابط أو DOI — راجعه بنفسك.")
-            if check.get("errored"):
-                warnings.append(f"{len(check['errored'])} مرجع تعذر التحقق منه دلوقتي (مشكلة اتصال) — راجعه بنفسك.")
-            if blocked_all:
-                warnings.append(f"{len(blocked_all)} مرجع الموقع بتاعه بيرفض الفحص الآلي (403/429/5xx) — سيبته في القايمة وبيتهيألك تراجعه بنفسك.")
+                warnings.append(
+                    f"اتشال {dropped_total} مرجع لأن رابطه مش بيفتح أو صفحته مش "
+                    f"مطابقة لعنوانه — اللي في القايمة {len(master['references'])} مرجع متحقق.")
             if len(master["references"]) < 3:
-                warnings.append("المراجع المتحققة أقل من 3 — ضيف مراجع موثوقة قبل التسليم.")
-                if dropped_total:
-                    try:
-                        _regen = self._regenerate_references(title, subject, lang)
-                        if _regen:
-                            master["references"] = dedupe(_regen)
-                    except QuotaExhausted:
-                        raise
-                    except Exception:
-                        pass
+                warnings.append(
+                    f"المتحقق آليًا {len(master['references'])} مرجع بس (أقل من 3) — "
+                    "مفيش مراجع اتخترعت عشان نكمّل العدد، ضيف مراجع موثوقة بنفسك قبل التسليم.")
         elif check["mode"] == "offline":
-            warnings.append("تعذر التحقق من المصادر (مفيش اتصال) — راجع المراجع بنفسك.")
+            warnings.append("تعذر التحقق من المصادر (مفيش اتصال) — المراجع اتسابت زي ما هي، راجعها بنفسك.")
         apa = apa_shape_issues(master["references"])
         if apa:
             warnings.append(f"{len(apa)} مرجع مش مكتوب بصيغة APA 7 بشكل كامل.")
         _verified_set = set(check["verified"])
-        _dropped_set = {d.get("ref") for d in check.get("dropped") or []}
         master["reference_flags"] = [
-            ("url_reachable_content_unverified" if ref in _verified_set else
-             "url_unreachable_review" if ref in _dropped_set else "needs_check")
+            ("verified" if ref in _verified_set else "needs_check")
             for ref in master["references"]
         ]
         master["reference_verification_scope"] = (
-            "فحص الوصول للرابط/DOI فقط؛ لم يتم التحقق آليًا من أن محتوى المصدر يدعم كل ادعاء."
+            "كل مرجع في القايمة اتفتح آليًا واتطابق عنوانه مع الصفحة؛ ده مش دليل "
+            "على إن المصدر بيدعم كل ادعاء في البحث."
         )
         master["reference_check"] = {
             "mode": check["mode"],
+            "candidates": check.get("candidates", len(master["references"])),
             "url_reachable": len(check["verified"]),
-            "content_verified": 0,
+            "content_verified": len(check["verified"]),
+            "topped_up": len(check.get("topped_up") or []),
             "no_locator": len(check["no_locator"]),
             "dropped": dropped_total,
             "errored": len(check.get("errored") or []),

@@ -36,6 +36,7 @@ import database
 import docx_builder
 import pdf_builder
 import research_engine
+import reference_verify
 import research_spec
 import source_check
 import style_guard
@@ -420,11 +421,11 @@ class _RefHandler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def _send(self, code, body="x"):
+    def _send(self, code, body="x", ctype="text/plain; charset=utf-8"):
         payload = body.encode("utf-8")
         try:
             self.send_response(code)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
@@ -436,7 +437,10 @@ class _RefHandler(BaseHTTPRequestHandler):
         type(self).served += 1
         path = self.path.split("?")[0]
         if path.startswith("/ok"):
-            self._send(200, "مرجع صحيح")
+            # صفحة فيها عنوان المصدر فعلاً: ده اللي الفحص الجديد بيطابقه.
+            self._send(200, "<html><head><title>صفحة اختبار المصدر</title></head><body>"
+                            + "<p>صفحة اختبار المصدر فيها نص كفاية للمطابقة.</p>" * 12
+                            + "</body></html>", "text/html; charset=utf-8")
         elif path.startswith("/forbidden"):
             self._send(403, "forbidden")
         elif path.startswith("/missing"):
@@ -493,10 +497,16 @@ class TestReferenceStatusClasses(TempDB):
             source_check, "_is_public_http_url", side_effect=test_url_guard
         )
         cls._guard_patch.start()
+        cls._rv_guard_patch = mock.patch.object(
+            reference_verify, "_is_public_http_url", side_effect=test_url_guard
+        )
+        cls._rv_guard_patch.start()
+        reference_verify.reset_cache()
 
     @classmethod
     def tearDownClass(cls):
         cls._guard_patch.stop()
+        cls._rv_guard_patch.stop()
         for srv in (cls.server, cls.other):
             srv.shutdown()
             srv.server_close()
@@ -521,10 +531,16 @@ class TestReferenceStatusClasses(TempDB):
         self.assertEqual(res["http"], 200)
         self.note(http=res["http"], status=res["status"], url=self.url("/ok"))
 
-    def test_200_content_relevance_is_not_checked(self):
-        self.skipTest("مش منفّذ في الكود: 200 بتتعلّم verified من غير أي فحص إن الصفحة "
-                      "بتتكلم عن نفس الموضوع. الرابط الشغال مش دليل على المضمون. "
-                      "محتاج قرار واليد قبل ما يتضاف كخاصية جديدة.")
+    def test_200_with_a_different_page_is_not_verified(self):
+        """200 لوحدها مش دليل: الصفحة لازم تكون هي المصدر فعلاً."""
+        res = reference_verify.check_ref(
+            f"مرجع (2020). عنوان مالوش علاقة بالصفحة. {self.url('/ok')}", timeout=1.0)
+        self.assertEqual(res["status"], "unverified", res)
+
+    def test_200_page_that_matches_the_title_is_verified(self):
+        res = reference_verify.check_ref(
+            f"مرجع (2020). صفحة اختبار المصدر. {self.url('/ok')}", timeout=1.0)
+        self.assertEqual(res["status"], "verified", res)
 
     def test_403_is_kept_and_marked_for_review(self):
         res = self.check("/forbidden")
@@ -645,19 +661,22 @@ class TestReferenceStatusClasses(TempDB):
         self.assertEqual(len(res["no_locator"]), 0)
         self.note(verified=len(res["verified"]), blocked=len(res["blocked"]), dropped=len(res["dropped"]), mode=res["mode"])
 
-    def test_engine_keeps_blocked_and_timeout_drops_404(self):
-        refs = [f"مرجع A (2020). {self.url('/ok')}",
-                f"مرجع B (2021). {self.url('/forbidden')}",
-                f"مرجع C (2022). {self.url('/missing')}",
-                f"مرجع D (2023). {self.url('/slow')}"]
+    def test_engine_keeps_only_the_page_that_matches_and_drops_the_rest(self):
+        refs = [f"مرجع أ (2020). صفحة اختبار المصدر. {self.url('/ok')}",
+                f"مرجع ب (2021). صفحة مرفوضة. {self.url('/forbidden')}",
+                f"مرجع ج (2022). صفحة مش موجودة. {self.url('/missing')}",
+                f"مرجع د (2023). صفحة بطيئة. {self.url('/slow')}"]
         stub = StubModel(refs=refs)
         result = run_paper(stub)
         joined = " | ".join(result["references"])
-        self.assertIn("/ok", joined)
-        self.assertIn("/forbidden", joined, "403 لازم يفضل في القايمة")
+        self.assertIn("/ok", joined, "الصفحة اللي فيها عنوان المصدر لازم تفضل")
+        self.assertNotIn("/forbidden", joined, "403 مش متحقق: لازم يتشال")
         self.assertNotIn("/missing", joined, "404 لازم يتشال")
-        self.assertIn("/slow", joined, "timeout مش مرجع ميت")
-        self.assertGreaterEqual(result["reference_check"]["blocked"], 1)
+        self.assertNotIn("/slow", joined, "صفحة مش مطابقة للعنوان لازم تتشال")
+        self.assertEqual(result["reference_check"]["mode"], "checked")
+        self.assertGreaterEqual(result["reference_check"]["dropped"], 3)
+        self.assertEqual(result["reference_check"]["content_verified"],
+                         len(result["references"]))
         self.note(refs_kept=len(result["references"]), blocked=result["reference_check"]["blocked"], dropped=result["reference_check"]["dropped"])
 
 
@@ -684,10 +703,15 @@ class TestCheckSourcesNetworkCost(TempDB):
             source_check, "_is_public_http_url", side_effect=test_url_guard
         )
         cls._guard_patch.start()
+        cls._rv_guard_patch = mock.patch.object(
+            reference_verify, "_is_public_http_url", side_effect=test_url_guard
+        )
+        cls._rv_guard_patch.start()
 
     @classmethod
     def tearDownClass(cls):
         cls._guard_patch.stop()
+        cls._rv_guard_patch.stop()
         cls.server.shutdown()
         cls.server.server_close()
         if cls._old_test_flag is None:
@@ -721,7 +745,11 @@ class TestCheckSourcesNetworkCost(TempDB):
         self.assertEqual(on_result["reference_check"]["mode"], "checked")
         self.assertEqual(off_result["reference_check"]["mode"], "off")
         self.assertEqual(len(off_result["references"]), 3, "المراجع لازم تفضل زي ما هي مع OFF")
-        self.assertEqual(len(on_result["references"]), 3, "المراجع لازم تفضل زي ما هي مع ON")
+        # مع ON الصفحة اللي رجعت مش مطابقة لعنوان المرجع، فبتتشال — والعدّاد
+        # الحقيقي بيبان في reference_check.
+        self.assertEqual(on_result["reference_check"]["candidates"], 3)
+        self.assertEqual(on_result["reference_check"]["content_verified"],
+                         len(on_result["references"]))
         self.note(requests_made_on=on_count, requests_served_on=on_served,
                   requests_made_off=off_count, requests_served_off=off_served,
                   refs_kept_on=len(on_result["references"]),
@@ -1229,7 +1257,7 @@ class TestRealDatabaseUntouched(Case):
         out = proc.stdout + proc.stderr
         self.assertEqual(proc.returncode, 0, out[-600:])
         self.assertIn("OK", proc.stderr)
-        self.assertIn("RAN=69", proc.stdout)
+        self.assertIn("RAN=70", proc.stdout)
         settings_seen = [ln for ln in proc.stdout.splitlines() if ln.startswith("SETTINGS=")]
         self.assertEqual(settings_seen, ["SETTINGS={}"], "التستات شافت إعدادات مش افتراضية")
         self.assertTrue(temp_exists, "القاعدة المؤقتة ما اتعملتش — التستات كتبت فين؟")
@@ -1248,7 +1276,7 @@ class TestRealDatabaseUntouched(Case):
                   db_hash_match=report["files_match"]["db"],
                   wal_hash_match=report["files_match"]["wal"],
                   shm_hash_match=report["files_match"]["shm"],
-                  old_suite_ran=68,
+                  old_suite_ran=70,
                   settings_seen="{}",
                   temp_db_initialised=True,
                   temp_db_rows={"tasks": temp_after["counts"].get("tasks"),
