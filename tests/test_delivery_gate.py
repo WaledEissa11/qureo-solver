@@ -150,8 +150,11 @@ class TestTheGateItself(unittest.TestCase):
         notice = dg.failure_notice("paper-7", [
             {"check": "empty_brackets", "page": 12, "detail": "قوسين فاضيين"}])
         self.assertIn("paper-7", notice)
-        self.assertIn("empty_brackets", notice)
+        self.assertIn("قوسين فاضيين", notice)   # اسم المشكلة بالعربي
         self.assertIn("12", notice)
+        # الرسالة لازم تقول من أول سطر إن فيه ورقة اتوقفت وطالب مستني
+        self.assertIn("اتوقفت", notice.splitlines()[0])
+        self.assertIn("الطالب مستني", notice)
 
     def test_the_gate_notifies_once_and_returns_the_failures(self):
         sent = []

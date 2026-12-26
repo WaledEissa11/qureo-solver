@@ -49,19 +49,42 @@ def _visible_chars(text):
     return len(re.sub(r"[\s\d]", "", str(text or "")))
 
 
+def _ref_score(text):
+    """كم دليل مرجعي في الصفحة: روابط DOI أو سطور مرقّمة."""
+    return len(_DOI_RE.findall(text)) + \
+        len([ln for ln in str(text).splitlines() if _REF_LINE.match(ln)])
+
+
 def _ref_pages(pages):
-    """أرقام صفحات قسم المراجع (تبدأ من أول عنوان مراجع لآخر الورقة)."""
-    start = None
+    """صفحات قسم المراجع.
+
+    مش أي صفحة فيها كلمة «المصادر»: كلمة زي «جمع المصادر» بتظهر في المتن
+    وبتخلي الفحص يعدّ الصفحة الغلط. الصفحة الصح هي اللي عليها عنوان مراجع
+    وفيه فيها روابط DOI أو سطور مرقّمة.
+    """
+    best, best_score = None, 0
     for i, t in enumerate(pages, 1):
-        if any(h in t for h in _REF_HEADING) and i > len(pages) // 2:
-            start = i
+        if not any(h in t for h in _REF_HEADING):
+            continue
+        score = _ref_score(t)
+        if score > best_score:
+            best, best_score = i, score
+    if best:
+        out = [best]
+        # مراجع مكمّلة في الصفحة اللي بعدها (من غير عنوان جديد)
+        j = best + 1
+        while j <= len(pages) and not any(h in pages[j - 1] for h in ("المقدمة", "الخلاصة", "التطبيق العملي")):
+            if _ref_score(pages[j - 1]) or _DOI_RE.search(pages[j - 1]):
+                out.append(j)
+                j += 1
+                continue
             break
-    if start is None:
-        for i, t in enumerate(pages, 1):
-            if any(h in t for h in _REF_HEADING):
-                start = i
-                break
-    return list(range(start, len(pages) + 1)) if start else []
+        return out
+    # مفيش دليل مرجعي: بنرجّع صفحة العنوان لو موجودة، عشان الفحص يقول «فاضي»
+    for i, t in enumerate(pages, 1):
+        if i > 1 and any(h in t for h in _REF_HEADING):
+            return [i]
+    return []
 
 
 # ---------------------------------------------------------------- الفحوص
@@ -197,7 +220,7 @@ def check_references(pages, data=None):
             len([ln for ln in text.splitlines() if _REF_NUM_ONLY.match(ln)]),
             len(_DOI_RE.findall(text)),
         )
-        count += max(counts)
+        count = max(count, max(counts)) if len(ref_pages) == 1 else count + max(counts)
     expected = len((data or {}).get("references") or [])
     if not expected:
         for text in pages:
@@ -261,12 +284,41 @@ def gate(pdf_bytes, data=None, paper_id=""):
     return (not failures), failures
 
 
+_CHECK_LABELS = {
+    "blank_page": "صفحة فاضية",
+    "empty_brackets": "قوسين فاضيين",
+    "operator_line_end": "سطر بينتهي بعلامة",
+    "dangling_colon": "نقطتين آخر الصفحة",
+    "code_mangled": "سطر كود مبعثر",
+    "code_unbalanced": "أقواس كود مش متوازنة",
+    "code_missing": "الورقة بتتكلم عن كود ومفيش كود",
+    "references_empty": "قسم المراجع فاضي",
+    "reference_count": "عدد المراجع مش مطابق",
+    "word_count_inflated": "عدد الكلمات مش مطابق للمتن",
+    "gate_crash": "البوابة مش قادرة تقرا الـPDF",
+}
+
+
 def failure_notice(paper_id, failures):
-    """رسالة الأدمن: رقم الورقة، الفحص اللي فشل، ورقم الصفحة."""
-    lines = ["🚫 اتوقف تسليم ورقة — %s" % (paper_id or "بدون رقم")]
+    """رسالة الأدمن: رقم الورقة، الفحص اللي فشل، ورقم الصفحة.
+
+    لازم تكون واضحة من أول سطر إن فيه ورقة اتوقفت وطالب مستني.
+    """
+    first = failures[0] if failures else {}
+    lines = [
+        "⛔ ورقة اتوقفت — محتاجة قرارك دلوقتي",
+        "الطالب مستني، والملف مبعتش. رقم الورقة: %s" % (paper_id or "بدون رقم"),
+        "أول مشكلة: %s — صفحة %s" % (
+            _CHECK_LABELS.get(first.get("check"), first.get("check") or "-"),
+            first.get("page") or "-"),
+    ]
+    if len(failures) > 1:
+        lines.append("و %d مشكلة كمان:" % (len(failures) - 1))
     for f in failures[:8]:
-        lines.append("• %s — صفحة %s — %s"
-                     % (f.get("check"), f.get("page") or "-", str(f.get("detail") or "")[:80]))
+        lines.append("• %s — صفحة %s — %s" % (
+            _CHECK_LABELS.get(f.get("check"), f.get("check")),
+            f.get("page") or "-", str(f.get("detail") or "")[:70]))
+    lines.append("الورقة اتبنت بس متنزلتش للطالب. راجعها من السجل.")
     return "\n".join(lines)
 
 
