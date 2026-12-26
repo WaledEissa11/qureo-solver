@@ -744,7 +744,7 @@ class TestServicesAndButtons(unittest.TestCase):
                 "• الأسعار دي لكل المواد\n"
                 "التسليم: من 2 لـ3 أيام."))
             self.assertEqual(order_bot.reply_for("/about", chat=81), (
-                "BahthLab — منصة لتنظيم الأبحاث العلمية.\n"
+                "بننظّم الأبحاث العلمية للطلاب.\n"
                 "بنسلّم بحث منظم بالمراجع، من 2 لـ3 أيام.\n"
                 "الدفع فودافون كاش قبل بدء الشغل."))
 
