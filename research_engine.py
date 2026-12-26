@@ -617,6 +617,25 @@ class ResearchEngine:
             time.sleep(1)
 
         master["individual_research"] = indiv
+        # الفهرس: بند لكل طالب بصفحته. البند الواحد «الأبحاث الفردية للطلاب»
+        # كان بيخلي المدرس يدور على بحث كل طالب بنفسه، والـPDF بيدّي بند
+        # واحد بس لأول طالب.
+        _en = str(lang or "").strip().lower().startswith("en")
+        _names = [str((_s or {}).get("student_name") or "").strip()
+                  for _s in (indiv or []) if isinstance(_s, dict)]
+        if _en:
+            _idx = ["Cover", "Table of Contents", "Introduction"]
+            _idx += ["Individual Research %d%s" % (i, (" — " + n) if n else "")
+                     for i, n in enumerate(_names, 1)]
+            _idx += ["Practical Application", "Conclusion and Recommendations",
+                     "References and AI Disclosure"]
+        else:
+            _idx = ["الغلاف", "الفهرس", "المقدمة المشتركة"]
+            _idx += ["البحث الفردي %d%s" % (i, (" — " + n) if n else "")
+                     for i, n in enumerate(_names, 1)]
+            _idx += ["التطبيق العملي", "الخلاصة والنتائج والتوصيات",
+                     "المراجع وإقرار الذكاء الاصطناعي"]
+        master["index"] = _idx
         _team = ((master.get("cover") or {}).get("team") or [])
         for _i, _s in enumerate(indiv or []):
             if isinstance(_s, dict) and not str(_s.get("student_name") or "").strip() and _i < len(_team):

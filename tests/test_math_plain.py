@@ -37,6 +37,37 @@ class TestPlainMath(unittest.TestCase):
         self.assertEqual(out, "(a+b)/(2) × 3")
         self.assertFalse(LEFTOVERS.search(out))
 
+    def test_a_fraction_with_a_sqrt_inside_stays_a_fraction(self):
+        r"""\frac فيه \sqrt: البسط والمقام كانوا بيلزقوا في بعض.
+
+        البج الحقيقي: \frac{-b \pm \sqrt{b^2-4ac}}{2a} طلعت
+        «x = -b ± √(b²-4ac)2a» — يعني ضرب في 2a، وده غلط رياضي.
+        """
+        out, _ = self.mp.plain_math(r"$$x = \frac{-b \pm \sqrt{b^2-4ac}}{2a}$$")
+        self.assertIn("/(2a)", out)
+        self.assertEqual(out, "x = (-b ± √(b²-4ac))/(2a)")
+        self.assertFalse(LEFTOVERS.search(out))
+
+    def test_display_math_alone_in_its_own_paragraph_is_converted(self):
+        """فقرة كلها معادلة: كانت بتتعامل كبلوك كود وتفضل LaTeX.
+
+        وبعدها strip_leftovers كانت تمسح الأوامر وتطلع «x = -b b^2-4ac2a».
+        """
+        out, n = self.mp.plain_math("$$\n x = \\frac{a}{b}\n$$")
+        self.assertEqual(n, 1)
+        self.assertEqual(out, "x = (a)/(b)")
+        self.assertFalse(LEFTOVERS.search(out))
+
+    def test_code_with_escaped_brackets_is_untouched(self):
+        """الكود خط أحمر: \\( و\\[ جوه سطر كود مش معادلات.
+
+        قبل الحماية دي كان تحويل المعادلات الظاهرة بيمسح الـ\\ من جوه الكود:
+        r"\\(abc\\)" كان يبقى r"abc"، والـ regex يتكسر من غير ما حد ياخد باله.
+        """
+        for code in ('```python\npattern = r"\\(abc\\)"\n```',
+                     '```python\nx = re.sub(r"\\[(.+?)\\]", "", s)\n```'):
+            self.assertEqual(self.mp.plain_math(code), (code, 0), code)
+
     def test_plain_arabic_is_untouched(self):
         text = "نص عربي عادي بدون أي رياضيات، ومفيهوش أي رموز."
         self.assertEqual(self.mp.plain_math(text), (text, 0))
