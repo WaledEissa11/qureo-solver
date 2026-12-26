@@ -95,5 +95,31 @@ class TestSubQuestions(unittest.TestCase):
         self.assertEqual(seen["questions"][0], "سؤال مكتوب بخط اليد عن البرمجة؟")
 
 
+class TestCoverMatchesTheTask(unittest.TestCase):
+    """الغلاف بياخد المادة والعنوان والفريق من المهمة، مش من الموديل."""
+
+    def test_the_cover_is_forced_to_the_task_values(self):
+        # الموديل الوهمي بيرجّع مادة وتايتل وفريق مختلفين عن الطلب
+        stub = acc.StubModel(team=["اسم من الموديل"])
+        res = acc.engine_with(stub).generate_project(dict(DATA))
+        cover = res.get("cover") or {}
+        self.assertEqual(cover.get("subject"), DATA["subject"])
+        self.assertEqual(cover.get("title"), DATA["title"])
+        self.assertEqual(cover.get("team"), list(acc.TEAM4))
+
+    def test_a_missing_cover_is_created(self):
+        class NoCover(acc.StubModel):
+            def _master(self, prompt):
+                out = super()._master(prompt)
+                out.pop("cover", None)
+                return out
+
+        res = acc.engine_with(NoCover()).generate_project(dict(DATA))
+        cover = res.get("cover") or {}
+        self.assertEqual(cover.get("subject"), DATA["subject"])
+        self.assertEqual(cover.get("title"), DATA["title"])
+        self.assertEqual(cover.get("team"), list(acc.TEAM4))
+
+
 if __name__ == "__main__":
     unittest.main()
