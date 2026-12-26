@@ -597,6 +597,17 @@ class ResearchEngine:
 
         self._repair_master_refs(master, title, subject, lang)
 
+        # الغلاف بيتكتب من الموديل، وبيرجع ساعات بمادة أو عنوان أو فريق مش
+        # بتوع الطلب. بنفرض بتوع المهمة: غلاف بيقول مادة غير اللي الأقسام
+        # بتتكلم عنها أول حاجة المدرس بيشوفها.
+        _cover = master.get("cover")
+        if not isinstance(_cover, dict):
+            _cover = {}
+            master["cover"] = _cover
+        _cover["subject"] = subject
+        _cover["title"] = title
+        _cover["team"] = list(team)
+
         indiv = list(state.get("individual") or [])
         if indiv:
             cur += len(indiv)
