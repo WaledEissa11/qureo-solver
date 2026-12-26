@@ -1,0 +1,281 @@
+# -*- coding: utf-8 -*-
+"""delivery_gate.py — بوابة قبل التسليم: مفيش ورقة توصل لطالب غير وهي عدّاة.
+
+البوابة بتقرا الـPDF المرسوم نفسه (مش نص المصدر)، وكل فحص دالة لوحده.
+أي فحص بيرمي استثناء = فشل، مش نجاح. والفشل بيروح للأدمن بس: الطالب مش
+بيشوف غير انتظار عادي.
+"""
+import io
+import re
+import unicodedata
+
+MIN_PAGE_CHARS = 5
+
+# كلمات الكود اللي بندور عليها
+CODE_WORDS = ("def", "for", "while", "if", "return", "import", "print",
+              "class", "elif", "else", "lambda", "from")
+
+_EMPTY_BRACKETS = re.compile(r"\(\s*\)|\[\s*\]|（\s*）|\)\s*\(|\(\s*أو\s*\)")
+_OPERATOR_TAIL = re.compile(r"(?:[=+\-*/]|(?<!:):)\s*$")
+_OPERATOR_RUN = re.compile(
+    r"(?:^|\s)(?:[<>=+\-*/%:!&|]{1,3})(?:\s+[<>=+\-*/%:!|]{1,3}){2,}(?:\s|$)")
+_REF_LINE = re.compile(r"^\s*(\d{1,2})\s*[.)\-]\s+\S")
+_REF_NUM_ONLY = re.compile(r"^\s*\.?\d{1,2}\s*\.?\s*$")
+_DOI_RE = re.compile(r"https?://doi\.org/\S+")
+_CLAIM_RE = re.compile(r"(\d+)\s*من\s*(\d+)")
+_WORD_CLAIM = re.compile(r"عدد\s+الكلمات\s*[:：]?\s*(\d{1,5})")
+_PAGE_NUM = re.compile(r"^\s*\d{1,3}\s*$")
+_REF_HEADING = ("المراجع", "المصادر", "References")
+
+
+def _norm(text):
+    """تطبيع عربي: الاستخراج بيرجّع صور العرض (ﺍﻟﻤﻘﺪﻣﺔ) مش الحروف الأصلية."""
+    s = unicodedata.normalize("NFKC", str(text or ""))
+    return re.sub(r"[\u0610-\u061A\u064B-\u065F\u0670]", "", s)
+
+
+def page_texts(pdf_bytes):
+    """نص كل صفحة من الـPDF المرسوم."""
+    from pypdf import PdfReader
+    reader = PdfReader(io.BytesIO(pdf_bytes))
+    return [_norm(p.extract_text() or "") for p in reader.pages]
+
+
+def _words(text):
+    return len([w for w in re.split(r"\s+", str(text or "")) if w.strip()])
+
+
+def _visible_chars(text):
+    return len(re.sub(r"[\s\d]", "", str(text or "")))
+
+
+def _ref_pages(pages):
+    """أرقام صفحات قسم المراجع (تبدأ من أول عنوان مراجع لآخر الورقة)."""
+    start = None
+    for i, t in enumerate(pages, 1):
+        if any(h in t for h in _REF_HEADING) and i > len(pages) // 2:
+            start = i
+            break
+    if start is None:
+        for i, t in enumerate(pages, 1):
+            if any(h in t for h in _REF_HEADING):
+                start = i
+                break
+    return list(range(start, len(pages) + 1)) if start else []
+
+
+# ---------------------------------------------------------------- الفحوص
+
+
+def check_pages_have_text(pages, data=None):
+    """1) كل صفحة فيها نص. مفيش صفحة فاضية أو شبه فاضية."""
+    out = []
+    for i, t in enumerate(pages, 1):
+        if _visible_chars(t) < MIN_PAGE_CHARS:
+            out.append({"check": "blank_page", "page": i,
+                        "detail": "الصفحة فيها %d حرف بس" % _visible_chars(t)})
+    return out
+
+
+def check_empty_brackets(pages, data=None):
+    """2) مفيش قوسين فاضيين على الصفحة: () أو ( ) أو ) (."""
+    out = []
+    for i, t in enumerate(pages, 1):
+        for m in _EMPTY_BRACKETS.finditer(t):
+            out.append({"check": "empty_brackets", "page": i,
+                        "detail": "قوسين فاضيين: %r" % m.group(0)})
+    return out
+
+
+_MATH_TAIL = re.compile(r"[=+\-*/]\s*$")
+
+
+def check_operator_line_endings(pages, data=None):
+    """3) مفيش سطر بينتهي بعلامة حساب، ومفيش نقطتين آخر حاجة في الصفحة.
+
+    سطر كود بينتهي بنقطتين عادي (def f(x):) فبنتخطاه. والنقطتين في نص عربي
+    طبيعية لما بعدها كلام؛ المشكلة لما تكون آخر حاجة على الصفحة، لأن ده معناه
+    إن اللي بعدها اتشال.
+    """
+    import code_guard
+    out = []
+    for i, t in enumerate(pages, 1):
+        lines = [ln.strip() for ln in t.splitlines() if ln.strip()]
+        for j, s in enumerate(lines):
+            if not s or _PAGE_NUM.match(s):
+                continue
+            if s.startswith("|") or set(s) <= set("|_-— "):
+                continue  # صفوف الجداول
+            if code_guard.is_code_line(s):
+                continue  # سطر كود بنقطتين في آخره طبيعي
+            if _MATH_TAIL.search(s) and len(s) < 160:
+                out.append({"check": "operator_line_end", "page": i,
+                            "detail": "سطر بينتهي بـ%r: %s" % (s[-1], s[-40:])})
+                continue
+            rest = [x for x in lines[j + 1:] if not _PAGE_NUM.match(x)]
+            if s.endswith(":") and not rest:
+                out.append({"check": "dangling_colon", "page": i,
+                            "detail": "نقطتين آخر حاجة في الصفحة: %s" % s[-40:]})
+    return out
+
+
+def _code_lines(text):
+    out = []
+    for line in str(text or "").splitlines():
+        s = line.strip()
+        if re.match(r"^(?:def|class|for|while|if|elif|else|return|import|from|"
+                    r"print|try|except|with|lambda|pass|break|continue|assert)\b", s):
+            out.append(s)
+        elif line[:1].isspace() and re.search(r"[=()\[\]:]", s) and re.search(r"[A-Za-z]", s):
+            out.append(s)
+    return out
+
+
+def _unbalanced(line):
+    for o, c in (("(", ")"), ("[", "]"), ("{", "}")):
+        if line.count(o) != line.count(c):
+            return True
+    for q in ('"', "'"):
+        if line.count(q) % 2:
+            return True
+    return False
+
+
+def _punctuation_only(line):
+    s = line.strip()
+    if not s or s.startswith("|") or set(s) <= set("|_-—. "):
+        return False
+    return not re.search(r"\w", s)
+
+
+def _mangled(line):
+    s = line.strip()
+    # صفوف الجدول اللي الطالب يملأها مش كود بايظ
+    if s.startswith("|") or set(s) <= set("|_-—. "):
+        return False
+    tokens = line.split()
+    if len(tokens) < 5:
+        return False
+    odd = sum(1 for t in tokens if len(t) == 1 or not re.search(r"\w", t))
+    return odd / float(len(tokens)) >= 0.6
+
+
+def check_code_blocks(pages, data=None):
+    """4) الكود بيتقري كود: كلمات برمجية، أقواس متوازنة، مفيش رموز مبعثرة."""
+    out = []
+    all_text = "\n".join(pages)
+    claims_code = ("الكود التالي" in all_text) or ("```" in all_text) \
+        or any(k + " " in all_text for k in ("def", "print"))
+    for i, text in enumerate(pages, 1):
+        for line in text.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            if _punctuation_only(s) or _mangled(s) or _OPERATOR_RUN.search(s):
+                out.append({"check": "code_mangled", "page": i,
+                            "detail": "سطر مش كود: %s" % s[:60]})
+                continue
+            if re.match(r"^(?:def|class|for|while|if|elif|return|print|import)\b", s):
+                if _unbalanced(s):
+                    out.append({"check": "code_unbalanced", "page": i,
+                                "detail": "أقواس/علامات مش متوازنة: %s" % s[:60]})
+    if claims_code and not any(_code_lines(t) for t in pages):
+        out.append({"check": "code_missing", "page": 0,
+                    "detail": "الورقة بتتكلم عن كود ومفيش سطر كود في الصفحات"})
+    return out
+
+
+def check_references(pages, data=None):
+    """5) قسم المراجع مش فاضي، وعدده = اللي الورقة بتقوله."""
+    out = []
+    ref_pages = _ref_pages(pages)
+    count = 0
+    for i in ref_pages:
+        text = pages[i - 1]
+        counts = (
+            len([ln for ln in text.splitlines() if _REF_LINE.match(ln)]),
+            len([ln for ln in text.splitlines() if _REF_NUM_ONLY.match(ln)]),
+            len(_DOI_RE.findall(text)),
+        )
+        count += max(counts)
+    expected = len((data or {}).get("references") or [])
+    if not expected:
+        for text in pages:
+            m = _CLAIM_RE.search(text)
+            if m:
+                expected = int(m.group(2))
+                break
+    if count == 0:
+        out.append({"check": "references_empty", "page": ref_pages[0] if ref_pages else 0,
+                    "detail": "قسم المراجع فاضي"})
+    elif expected and count != expected:
+        out.append({"check": "reference_count", "page": ref_pages[0] if ref_pages else 0,
+                    "detail": "الورقة بتقول %d مرجع والصفحة فيها %d" % (expected, count)})
+    return out
+
+
+def check_word_count(pages, data=None):
+    """6) عدد الكلمات المعلن هو عدد متن البحث، مش المتن + المراجع."""
+    out = []
+    body_pages = [t for i, t in enumerate(pages, 1) if i not in _ref_pages(pages)]
+    body = 0
+    for t in body_pages:
+        body += _words("\n".join(ln for ln in t.splitlines() if not _PAGE_NUM.match(ln.strip())))
+    reported = sum(int(n) for n in _WORD_CLAIM.findall("\n".join(body_pages)))
+    data_total = 0
+    try:
+        import validators
+        data_total = validators.count_total_words(data) if data else 0
+    except Exception:
+        data_total = 0
+    claims = [c for c in (reported, data_total) if c]
+    for claimed in claims:
+        # المتن المرسوم لازم يغطي اللي الورقة بتقوله (بهامش 10%)
+        if body and claimed > body * 1.10:
+            out.append({"check": "word_count_inflated", "page": 0,
+                        "detail": "الورقة بتقول %d كلمة والمتن المرسوم %d" % (claimed, body)})
+            break
+    return out
+
+
+CHECKS = (check_pages_have_text, check_empty_brackets, check_operator_line_endings,
+          check_code_blocks, check_references, check_word_count)
+
+
+def gate(pdf_bytes, data=None, paper_id=""):
+    """(نجحت؟، قايمة الفشل). أي استثناء = فشل."""
+    try:
+        pages = page_texts(pdf_bytes)
+    except Exception as e:
+        return False, [{"check": "gate_crash", "page": 0,
+                        "detail": "مش قادر أقرا الـPDF (%s)" % type(e).__name__}]
+    if not pages:
+        return False, [{"check": "gate_crash", "page": 0, "detail": "مفيش صفحات"}]
+    failures = []
+    for check in CHECKS:
+        try:
+            failures.extend(check(pages, data))
+        except Exception as e:
+            failures.append({"check": "check_crash:" + check.__name__, "page": 0,
+                             "detail": type(e).__name__})
+    return (not failures), failures
+
+
+def failure_notice(paper_id, failures):
+    """رسالة الأدمن: رقم الورقة، الفحص اللي فشل، ورقم الصفحة."""
+    lines = ["🚫 اتوقف تسليم ورقة — %s" % (paper_id or "بدون رقم")]
+    for f in failures[:8]:
+        lines.append("• %s — صفحة %s — %s"
+                     % (f.get("check"), f.get("page") or "-", str(f.get("detail") or "")[:80]))
+    return "\n".join(lines)
+
+
+def gate_or_block(pdf_bytes, data=None, paper_id="", notify=None):
+    """البوابة قبل التسليم: (مسموح؟، الفشل). الفشل بيروح للأدمن بس."""
+    ok, failures = gate(pdf_bytes, data, paper_id)
+    if not ok and notify:
+        try:
+            notify(failure_notice(paper_id, failures))
+        except Exception:
+            pass
+    return ok, failures

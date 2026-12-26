@@ -952,7 +952,14 @@ class TestExportsMatchTheApp(TempDB):
             self.skipTest("pypdf مش منصّب (اختياري، مش من متطلبات التطبيق). "
                           "على الموبايل: pip install pypdf ثم نفس التست. "
                           "البديل البصري: افتح الـPDF وشوف الأقسام.")
-        resp = self.client.get(f"/api/tasks/{self.task_id}/pdf", headers=HOST_HEADERS)
+        # بوابة التسليم بتفحص الورقة قبل خروجها. الورقة دي مراجعها بتتشال
+        # (روابط example.org مش بتتفتح)، فالبوابة بتمنعها بحق؛ هنا بنعزل
+        # البوابة عشان الاختبار يفضل عن محتوى التصدير نفسه. منع البوابة
+        # نفسه ليه اختبار تاني تحت.
+        import app as app_module
+        with mock.patch.object(app_module, "_gate_pdf_or_block",
+                               return_value=(True, [])):
+            resp = self.client.get(f"/api/tasks/{self.task_id}/pdf", headers=HOST_HEADERS)
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.data.startswith(b"%PDF"))
         reader = pypdf.PdfReader(io.BytesIO(resp.data))
@@ -966,6 +973,18 @@ class TestExportsMatchTheApp(TempDB):
             self.assertLessEqual(len(missing), max(1, len(important) // 5),
                                  f"ناقص من الـPDF: {missing[:5]} من {probe[:60]!r}")
         self.note(pages=len(reader.pages), bytes=len(resp.data), strings_checked=len(self._expected_strings()))
+
+    def test_the_pdf_route_blocks_when_the_gate_fails(self):
+        """البوابة بتمنع: الطالب بيشوف انتظار عادي، مش تفاصيل الفشل."""
+        import app as app_module
+        with mock.patch.object(app_module, "_gate_pdf_or_block",
+                               return_value=(False, [{"check": "empty_brackets",
+                                                      "page": 12, "detail": "x"}])):
+            resp = self.client.get(f"/api/tasks/{self.task_id}/pdf", headers=HOST_HEADERS)
+        self.assertEqual(resp.status_code, 503)
+        body = json.loads(resp.data.decode("utf-8"))
+        self.assertEqual(body.get("error"), app_module.GATE_BLOCKED_MESSAGE)
+        self.assertNotIn("empty_brackets", resp.data.decode("utf-8"))
 
     def test_export_routes_refuse_unfinished_tasks(self):
         unfinished = tm.create_task({"task_type": "research", "title": "عنوان"})
