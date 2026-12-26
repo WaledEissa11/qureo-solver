@@ -49,6 +49,9 @@ def run_web():
 
 def main():
     role = _role()
+    # سطر واحد في اللوج بيقول الخدمة أخدت أنهي دور: لو خدمة الويب اشتغلت من
+    # غير QUREO_ROLE هتبقى بوت، والاتنين على نفس التوكن = Conflict في تيليجرام.
+    print("BAHTHLAB role: %s" % role, flush=True)
     if role == "web":
         return run_web()
     return run_bot()

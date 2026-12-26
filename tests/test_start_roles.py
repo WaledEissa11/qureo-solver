@@ -50,6 +50,23 @@ class TestRoleSelection(unittest.TestCase):
             start.main()
         tg.assert_not_called()
 
+    def test_the_role_is_printed_on_boot(self):
+        """اللوج لازم يقول الدور، عشان خدمة غلط تبان من أول سطر."""
+        import io as _io
+        from contextlib import redirect_stdout
+        for role, expected in (("web", "BAHTHLAB role: web"),
+                               ("bot", "BAHTHLAB role: bot"),
+                               ("", "BAHTHLAB role: bot")):
+            env = {"QUREO_ROLE": role} if role else {}
+            buf = _io.StringIO()
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch("order_bot.main", return_value=1), \
+                    mock.patch("waitress.serve"), mock.patch("app.init_db"), \
+                    mock.patch("app.tm"), mock.patch("app.app"), \
+                    redirect_stdout(buf):
+                start.main()
+            self.assertIn(expected, buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
