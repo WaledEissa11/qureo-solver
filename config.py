@@ -49,7 +49,8 @@ def _int_env(name, default):
 
 
 HOST = os.getenv("QUREO_HOST", "127.0.0.1")
-PORT = _int_env("QUREO_PORT", 5000)
+# PORT بيتحدد من المنصة (Railway بيحط PORT)، وQUREO_PORT بيفضل يغلب محليًا
+PORT = _int_env("QUREO_PORT", _int_env("PORT", 5000))
 
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
 GEMINI_TIMEOUT = _int_env("GEMINI_TIMEOUT", 90)
