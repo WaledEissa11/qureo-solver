@@ -93,10 +93,30 @@ def _safe_name(text, fallback="research"):
     return out or fallback
 
 
-def notify_task_done(task_id, result, original=None):
-    """بيبعت رسالة + PDF + Word. أي خطأ هنا مش بيأثر على المهمة."""
+def notify_blocked(task_id, failures):
+    """ورقة اتوقفت: صاحب الموقع بس هو اللي يعرف. الطالب مش بيوصله ملف."""
+    import delivery_gate
+    return send_message(delivery_gate.failure_notice(task_id, failures))
+
+
+def notify_task_done(task_id, result, original=None, pdf=None):
+    """بيبعت رسالة + PDF + Word. أي خطأ هنا مش بيأثر على المهمة.
+
+    بوابة التسليم: الورقة متخرجش غير وهي عدّاة. لو الـPDF جاي من الـworker
+    (اتفحص خلاص) بنفحصه برضه — القراءة رخيصة — ومبنبنيهوش تاني.
+    لو وقعت البوابة، صاحب الموقع بياخد التنبيه بدل الملفات، ومفيش أي ملف
+    بيتبعت لحد.
+    """
     tok, chat = _env()
     if not tok or not chat or not isinstance(result, dict):
+        return False
+    import delivery_gate
+    if pdf is None:
+        ok, failures, pdf = delivery_gate.gate_result(result, task_id)
+    else:
+        ok, failures = delivery_gate.gate(pdf, result, task_id)
+    if not ok:
+        notify_blocked(task_id, failures)
         return False
     try:
         title = result.get("title") or (original or {}).get("title") or "بحث"
@@ -121,20 +141,11 @@ def notify_task_done(task_id, result, original=None):
         pass
 
     name = _safe_name(result.get("title"))
-    try:
-        # نفس الورقة اللي على الموقع: ministry_pdf. قبل كده كان بيبعت
-        # pdf_builder، فالطالب اللي بياخد بحثه على تيليجرام بياخد ورقة
-        # تانية غير اللي في الموقع (من غير ترويسة الوزارة ولا شريط الطالب
-        # ولا أرقام صفحات في الفهرس).
+    if pdf:
         try:
-            from ministry_pdf import build_ministry_pdf_bytes
-            pdf = build_ministry_pdf_bytes(result)
-        except Exception:
-            from pdf_builder import build_pdf_bytes
-            pdf = build_pdf_bytes(result)
-        send_document(name + ".pdf", pdf, "PDF")
-    except Exception as e:
-        send_message("تعذر بناء الـPDF: " + str(e)[:150])
+            send_document(name + ".pdf", pdf, "PDF")
+        except Exception as e:
+            send_message("تعذر إرسال الـPDF: " + str(e)[:150])
     try:
         from docx_builder import build_docx_bytes
         doc = build_docx_bytes(result)

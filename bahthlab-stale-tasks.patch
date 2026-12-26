@@ -1,0 +1,13 @@
+--- a/app.py
++++ b/app.py
+@@ -314,6 +314,10 @@
+         t = dict(r)
+         t["kind"] = t.get("kind") or "unknown"
+         t["title"] = t.get("title") or ""
++        # مهمة ميتة لسه متسجلة running بتاخد مكان من حد المهام المتزامنة،
++        # فبتمنع استئناف أي مهمة تانية. بننضّفها هنا ووقت فتح السجل.
++        if t.get("status") in ("running", "stopping"):
++            t = tm.reconcile_task(t) or t
+         tasks.append(t)
+     return jsonify({"tasks": tasks})
+ 

@@ -18,6 +18,27 @@ def _role():
     return (os.getenv("QUREO_ROLE") or "bot").strip().lower()
 
 
+def _announce_gate():
+    """لو بوابة التسليم مش قادرة تشتغل (pypdf مش منصّب) بنقولها مرة واحدة.
+
+    البوابة ساعتها بتعدّي الأوراق من غير فحص — ده أحسن من موقع ما بيسلّمش
+    حاجة، بس لازم صاحب الموقع يعرف. الرسالة بتتبعت من البوت (هو اللي معاه
+    تيليجرام)، والموقع بيسجّل السطر في اللوج بس.
+    """
+    try:
+        import delivery_gate
+        send = None
+        if _role() != "web":
+            try:
+                import tg_notify
+                send = tg_notify.send_message
+            except Exception:
+                send = None
+        delivery_gate.announce_if_off(send=send)
+    except Exception:
+        pass
+
+
 def run_bot():
     import order_bot
     code = order_bot.main()
@@ -52,6 +73,7 @@ def main():
     # سطر واحد في اللوج بيقول الخدمة أخدت أنهي دور: لو خدمة الويب اشتغلت من
     # غير QUREO_ROLE هتبقى بوت، والاتنين على نفس التوكن = Conflict في تيليجرام.
     print("BAHTHLAB role: %s" % role, flush=True)
+    _announce_gate()
     if role == "web":
         return run_web()
     return run_bot()

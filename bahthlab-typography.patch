@@ -1,0 +1,271 @@
+diff --git a/ministry_pdf.py b/ministry_pdf.py
+index ec4e045..c8bc4a5 100644
+--- a/ministry_pdf.py
++++ b/ministry_pdf.py
+@@ -12,6 +12,12 @@ from fpdf import FPDF
+ 
+ from config import BASE_DIR
+ 
++# ── تناسق الخطوط ──────────────────────────────────────────────────
++# حجم واحد للنص في كل صفحات التقرير. قبل كده كان 12 في الأبحاث الفردية
++# و11 في المراجع، فالصفحات كانت بتطلع بأحجام مختلفة.
++BODY_SIZE = 13          # نص المتن (كان 12)
++LINE_H = 8.0            # ارتفاع السطر بالمليمتر — لازم يكبر مع الحجم
++
+ 
+ # مرشحات خطوط عربية — أول ملف موجود يتستخدم
+ _FONT_CANDIDATES = [
+@@ -161,6 +167,74 @@ def _wrap_lines_by_width(pdf, logical_text, max_w):
+     return lines
+ 
+ 
++def _para_lines(pdf, text, max_w):
++    """سطور فقرة واحدة بعد اللف (بتتجاهل السطور الفاضية)."""
++    out = []
++    for para in _normalize_text(str(text)).split("\n"):
++        para = para.strip()
++        if para:
++            out.extend(_wrap_lines_by_width(pdf, para, max_w))
++    return out
++
++
++def _draw_flow(pdf, items, line_h, gap=3.0):
++    """يكتب نص القسم موزّع بالتساوي على الصفحات.
++
++    المشكلة الأصلية: قسم طوله صفحة وربع كان بيطلع صفحة كاملة وسطرين بس في
++    اللي بعدها. هنا لو القسم محتاج أكتر من صفحة، بنقسمه بالتساوي على عدد
++    الصفحات، فالصفحة الأخيرة بتطلع نص مليانة مش سطرين.
++
++    items: [(نوع، نص)] والنوع واحد من p (فقرة) أو h (عنوان فرعي) أو b (نقطة).
++    """
++    fam, sty, sz = pdf.font_family, pdf.font_style, pdf.font_size_pt
++    max_w = pdf.w - pdf.l_margin - pdf.r_margin
++    bottom = pdf.h - pdf.b_margin
++    avail_first = bottom - pdf.get_y()
++
++    blocks = []
++    for n, (kind, text) in enumerate(items):
++        pdf.set_ar(sz, bold=(kind == "h"))
++        ls = _para_lines(pdf, text, max_w)
++        last = n == len(items) - 1
++        for j, ln in enumerate(ls):
++            after = 0.0
++            if j == len(ls) - 1 and not last:
++                after = 4.0 if kind == "h" else (1.0 if kind == "b" else gap)
++            blocks.append((ln, kind, after))
++    pdf.set_ar(sz)
++
++    total = sum(line_h + g for _, _, g in blocks)
++    if total <= avail_first or not blocks:
++        per = max(total, line_h)
++    else:
++        k = 1
++        per = total
++        while k < 40:
++            k += 1
++            per = total / k
++            if per <= avail_first - line_h:
++                break
++
++    used = 0.0
++    for text, kind, after in blocks:
++        step = line_h + after
++        if used > 0 and used + step > per + 0.01:
++            pdf.add_page()
++            pdf.set_font(fam, sty, sz)
++            used = 0.0
++        if kind == "h":
++            pdf.set_ar(sz, bold=True)
++            pdf.set_text_color(15, 82, 87)
++        else:
++            pdf.set_ar(sz)
++            pdf.set_text_color(0, 0, 0)
++        pdf.set_x(pdf.l_margin)
++        pdf.cell(max_w, line_h, _ar(text), align="R")
++        pdf.ln(line_h + after)
++        used += step
++    pdf.set_text_color(0, 0, 0)
++
++
+ def _draw_para(pdf, text, line_h=7):
+     _fam, _sty, _sz = pdf.font_family, pdf.font_style, pdf.font_size_pt
+     s = _normalize_text(text)
+@@ -171,14 +245,54 @@ def _draw_para(pdf, text, line_h=7):
+             if pdf.get_y() + 4 > pdf.h - pdf.b_margin:
+                 pdf.add_page(); pdf.set_font(_fam, _sty, _sz)
+             pdf.ln(4); continue
+-        for line in _wrap_lines_by_width(pdf, para, max_w):
+-            if pdf.get_y() + line_h > pdf.h - pdf.b_margin:
++        lines = _wrap_lines_by_width(pdf, para, max_w)
++        for i, line in enumerate(lines):
++            # آخر سطرين بيمشوا مع بعض: لو فاضل مكان لسطر واحد بس، السطر
++            # الأخير بيتنقل هو واللي قبله لصفحة جديدة بدل ما يتقفل لوحده
++            # في صفحة كلها كلمتين.
++            need = line_h * 2 if len(lines) - i >= 2 else line_h
++            if pdf.get_y() + need > pdf.h - pdf.b_margin:
+                 pdf.add_page(); pdf.set_font(_fam, _sty, _sz)
+             pdf.set_x(pdf.l_margin)
+             pdf.cell(max_w, line_h, _ar(line), align="R")
+             pdf.ln(line_h)
+ 
+ 
++# خطوات التصغير: (حجم الخط، ارتفاع السطر). أول خطوة بتدخل في الصفحة هي اللي
++# بتتستخدم، فالقسم اللي زيادة سطرين بيتضغط شوية بدل ما يعمل صفحة فاضية.
++_FIT_STEPS = (
++    (BODY_SIZE, LINE_H),
++    (BODY_SIZE, round(LINE_H * 0.92, 2)),
++    (BODY_SIZE - 1, round(LINE_H * 0.92, 2)),
++    (BODY_SIZE - 1, round(LINE_H * 0.85, 2)),
++    (BODY_SIZE - 2, round(LINE_H * 0.85, 2)),
++    (BODY_SIZE - 2, round(LINE_H * 0.80, 2)),
++)
++
++
++def _measure_lines(pdf, text, max_w):
++    """عدد السطور اللي النص هياخدها بالخط الحالي."""
++    s = _normalize_text(text)
++    n = 0
++    for para in s.split("\n"):
++        para = para.strip()
++        if not para:
++            continue
++        n += len(_wrap_lines_by_width(pdf, para, max_w))
++    return n
++
++
++def _fit_body(pdf, paras, avail_h, max_w, extra=0.0):
++    """يختار (حجم، ارتفاع سطر) يخلي الفقرات تدخل في المساحة المتاحة."""
++    for size, lh in _FIT_STEPS:
++        pdf.set_ar(size)
++        lines = sum(_measure_lines(pdf, t, max_w) for t in paras)
++        need = lines * lh + extra
++        if need <= avail_h:
++            return size, lh
++    return _FIT_STEPS[-1]
++
++
+ class _MinistryPDF(FPDF):
+     def __init__(self, font_path):
+         super().__init__(orientation="P", unit="mm", format="A4")
+@@ -310,8 +424,13 @@ def _section(pdf, title, body, new_page=True):
+     pdf.cell(0, 10, _ar(title), align="R")
+     pdf.ln(12)
+     pdf.set_text_color(0, 0, 0)
+-    pdf.set_font("Ar", size=12)
+-    _draw_para(pdf, body, line_h=7)
++    # بنقيس القسم الأول: لو زيادة بسيطة عن الصفحة، بنضغط السطور شوية عشان
++    # ما يطلعش سطرين لوحدهم في صفحة كاملة.
++    max_w = pdf.w - pdf.l_margin - pdf.r_margin
++    avail_h = pdf.h - pdf.b_margin - pdf.get_y()
++    _size, _lh = _fit_body(pdf, [str(body or "")], avail_h, max_w)
++    pdf.set_font("Ar", size=_size)
++    _draw_flow(pdf, [("p", str(body or ""))], _lh)
+ 
+ 
+ def _individual(pdf, sec, idx):
+@@ -369,22 +488,35 @@ def _individual(pdf, sec, idx):
+         pdf.set_y(y0 + box_h + 6)
+         pdf.set_text_color(0, 0, 0)
+ 
+-    pdf.set_ar(12)
+-    for para in sec.get("paragraphs") or []:
+-        _draw_para(pdf, para, line_h=7)
+-        pdf.ln(3)
+-    kp = sec.get("key_points") or []
++    paras = [str(_p) for _p in (sec.get("paragraphs") or [])]
++    kp = [str(_p) for _p in (sec.get("key_points") or [])]
++
++    # نفس فكرة القسم: نقيس الفقرات + أهم النقاط قبل ما نكتب، ونضغط لو زيادة
++    # بسيطة، بدل ما سطر واحد يطلع لوحده في صفحة.
++    max_w = pdf.w - pdf.l_margin - pdf.r_margin
++    avail_h = pdf.h - pdf.b_margin - pdf.get_y()
++    _size, _lh = BODY_SIZE, LINE_H
++    for _s, _l in _FIT_STEPS:
++        pdf.set_ar(_s)
++        _need = sum(_measure_lines(pdf, _t, max_w) for _t in paras) * _l
++        _need += max(0, len(paras) - 1) * 3
++        if kp:
++            pdf.set_ar(_s, bold=True)
++            _need += 11  # عنوان "أهم النقاط"
++            _need += sum(_measure_lines(pdf, "• " + _t, max_w) for _t in kp) * _l
++            _need += len(kp) * 1
++        if _need <= avail_h:
++            _size, _lh = _s, _l
++            break
++    else:
++        _size, _lh = _FIT_STEPS[-1]
++
++    pdf.set_ar(_size)
++    flow = [("p", t) for t in paras]
+     if kp:
+-        pdf.ln(3)
+-        pdf.set_ar(12, bold=True)
+-        pdf.set_text_color(15, 82, 87)
+-        pdf.cell(0, 8, _ar("أهم النقاط:"), align="R")
+-        pdf.ln(8)
+-        pdf.set_text_color(0, 0, 0)
+-        pdf.set_ar(12)
+-        for pt in kp:
+-            _draw_para(pdf, "• " + str(pt), line_h=7)
+-            pdf.ln(1)
++        flow.append(("h", "أهم النقاط:"))
++        flow.extend(("b", "• " + t) for t in kp)
++    _draw_flow(pdf, flow, _lh)
+ 
+ 
+ def _references(pdf, refs):
+@@ -394,11 +526,11 @@ def _references(pdf, refs):
+     pdf.cell(0, 10, _ar("المراجع والمصادر"), align="R")
+     pdf.ln(12)
+     pdf.set_text_color(0, 0, 0)
+-    pdf.set_font("Ar", size=11)
++    pdf.set_font("Ar", size=BODY_SIZE)
+     for i, r in enumerate(refs or [], 1):
+         line = f"{i}. {r}"
+         if _AR_RE.search(str(r)):
+-            _draw_para(pdf, line, line_h=7)
++            _draw_para(pdf, line, line_h=LINE_H)
+         else:
+             # مرجع لاتيني بالكامل: يتكتب LTR عادي، بدون تشكيل ولا bidi.
+             pdf.multi_cell(0, 7, line, align="L")
+@@ -410,6 +542,8 @@ _INDEX_KEYS = (
+     ("فهرس", "index"),
+     ("مقدمة", "intro"),
+     ("أبحاث", "individual"),
++    # "البحث الفردي" مش بيطابق "أبحاث" ولا "فردية"، فكان بيطلع من غير رقم صفحة
++    ("فردي", "individual"),
+     ("فردية", "individual"),
+     ("تطبيق", "practical"),
+     ("خلاصة", "conclusion"),
+@@ -446,12 +580,30 @@ def _build_ministry_pdf(font, result, pages=None):
+     pdf.cell(0, 10, _ar("الفهرس"), align="R")
+     pdf.ln(12)
+     pdf.set_text_color(0, 0, 0)
+-    pdf.set_font("Ar", size=12)
++    pdf.set_font("Ar", size=BODY_SIZE)
+     idx_items = result.get("index") or [
+         "الغلاف", "الفهرس", "المقدمة المشتركة", "الأبحاث الفردية للطلاب",
+         "التطبيق العملي", "الخلاصة والنتائج والتوصيات",
+         "المراجع والمصادر", "إقرار استخدام الذكاء الاصطناعي",
+     ]
++    # الموديل بيرجّع "المراجع وإقرار الذكاء الاصطناعي" كبند واحد، والاتنين في
++    # الحقيقة صفحتين منفصلتين. من غير التقسيم ده الفهرس بيشاور على صفحة
++    # المراجع بس، وصفحة الإقرار بتفضل برّه الفهرس خالص.
++    _split_idx = []
++    for _it in idx_items:
++        _t = str(_it)
++        if "مراجع" in _t and ("إقرار" in _t or "ذكاء" in _t):
++            _split_idx.append("المراجع والمصادر")
++            _split_idx.append("إقرار استخدام الذكاء الاصطناعي")
++        else:
++            _split_idx.append(_t)
++    idx_items = _split_idx
++    # الفهرس جاي من الموديل ومش مضمون. لازم صفحة المراجع وصفحة الإقرار يفضلوا
++    # فيه، وإلا القارئ مش هيعرف إنهم موجودين أصلًا.
++    if not any("مراجع" in str(_x) for _x in idx_items):
++        idx_items.append("المراجع والمصادر")
++    if not any(("إقرار" in str(_x) or "ذكاء" in str(_x)) for _x in idx_items):
++        idx_items.append("إقرار استخدام الذكاء الاصطناعي")
+     for it in idx_items:
+         line = str(it)
+         if pages:
