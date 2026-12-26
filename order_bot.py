@@ -68,22 +68,23 @@ MSG_START = (
     "أهلاً بك\n"
     "مرحباً {name}، يسعدنا وجودك معنا. اختر ما تحتاجه من الأزرار.\n\n"
     "اختر الخدمة المناسبة لطلب بحثك:\n\n"
-    "1. بحث فردي (طالب واحد) — 60 جنيه\n"
-    "2. بحث جماعي لكل المواد (من 2 إلى 5 طلاب) — 300 جنيه\n\n"
+    "1. بحث فردي — 60 جنيه\n"
+    "2. بحث جماعي — 60 جنيه للطالب، من 2 لـ5 طلاب\n\n"
     "ملحوظة: البحث يتم عمله على جميع المواد الـ4.\n\n"
     "اضغط على زر \"طلب بحث جديد\" بالأسفل لإرسال بياناتك."
 )
 
 # زرارين الخدمة تحت الترحيب. السعر واحد لكل المواد.
 BTN_SINGLE = "بحث فردي — 60 جنيه"
-BTN_GROUP = "بحث جماعي — 300 جنيه"
+BTN_GROUP = "بحث جماعي — 60 جنيه للطالب"
 
 SERVICES = {
     "single": {"label": "بحث فردي (طالب واحد)", "short": "بحث فردي",
                "price": "60", "students": 1,
                "steps": ("name", "phone", "subject", "title")},
+    # الجماعي 60 جنيه للطالب: 2 = 120، 3 = 180، 4 = 240، 5 = 300.
     "group": {"label": "بحث جماعي (من 2 إلى 5 طلاب)", "short": "بحث جماعي",
-              "price": "300", "students": None,
+              "price": "60", "per_student": True, "students": None,
               "steps": ("name", "phone", "students", "subject", "title", "mates")},
 }
 DEFAULT_SERVICE = "group"
@@ -107,12 +108,25 @@ VODAFONE_CASH_NUMBER = "01067267160"
 MSG_PAYMENT_LINE = "طريقة الدفع: فودافون كاش على " + VODAFONE_CASH_NUMBER
 
 
+def service_price(service, students=None):
+    """سعر الخدمة: الفردي ثابت، والجماعي 60 جنيه للطالب × العدد."""
+    svc = SERVICES.get(service) or SERVICES[DEFAULT_SERVICE]
+    if not svc.get("per_student"):
+        return str(svc["price"])
+    try:
+        n = int(students or 2)
+    except (TypeError, ValueError):
+        n = 2
+    n = max(2, min(n, SERVICE_TEAM_MAX))
+    return str(int(svc["price"]) * n)
+
+
 def thank_you(data):
     """رسالة الشكر بنص واليد: المادة والعدد والسعر والتسليم وطريقة الدفع."""
     data = data or {}
     service = str(data.get("service") or DEFAULT_SERVICE)
     svc = SERVICES.get(service) or SERVICES[DEFAULT_SERVICE]
-    price = str(data.get("price") or svc["price"])
+    price = str(data.get("price") or service_price(service, data.get("students")))
     name = str(data.get("name") or "")
     subject = str(data.get("subject") or "")
     students = str(data.get("students") or "1")
@@ -143,14 +157,14 @@ MSG_NOTHING_TO_CANCEL = "مفيش طلب شغال يتلغي. عايز تطلب�
 MSG_HINT = "لطلب تنظيم بحث ابعت /طلب."
 
 # ردود تلقائية قصيرة على أسئلة الطلاب المتكررة (بالعامية، من غير رقم ولا رابط).
-MSG_AUTO_PRICE = ("بحث فردي (طالب واحد) بـ60 جنيه، وبحث جماعي (من 2 لـ5 طلاب) "
-                  "بـ300 جنيه، وكل المواد بنفس السعر.")
+MSG_AUTO_PRICE = ("بحث فردي بـ60 جنيه، وبحث جماعي بـ60 جنيه للطالب، "
+                  "وكل المواد بنفس السعر.")
 MSG_AUTO_DURATION = "التسليم من 2 لـ3 أيام."
 MSG_AUTO_PAYMENT = "الدفع فودافون كاش على " + VODAFONE_CASH_NUMBER + " قبل بدء الشغل."
 MSG_AUTO_HOWTO = "ابعت /طلب واختار الخدمة."
 MSG_AUTO_SERVICE = "بننظم البحث ونظبط المراجع والتنسيق والتسليم."
 MSG_AUTO_SUBJECTS = "كل المواد الـ4 بنفس السعر، مفيش فرق بين مادة ومادة."
-MSG_AUTO_TEAM = "فردي لطالب واحد بـ60 جنيه، وجماعي من 2 لـ5 طلاب بـ300 جنيه."
+MSG_AUTO_TEAM = "فردي لطالب واحد بـ60 جنيه، وجماعي بـ60 جنيه للطالب من 2 لـ5 طلاب."
 MSG_AUTO_REFS = "بنجيب مراجع حقيقية ونتأكد إنها موجودة، وبتتكتب في آخر البحث."
 MSG_AUTO_FORMAT = "بيوصلك ملف PDF منسق فيه عنوان وجداول ومراجع."
 MSG_AUTO_LEVEL = "بنشتغل لطلاب البكالوريا والثانوي."
@@ -309,8 +323,8 @@ MSG_HELP = (
 )
 MSG_PRICING = (
     "الأسعار:\n"
-    "• بحث فردي (طالب واحد) — 60 جنيه\n"
-    "• بحث جماعي (من 2 لـ5 طلاب) — 300 جنيه\n"
+    "• بحث فردي — 60 جنيه\n"
+    "• بحث جماعي — 60 جنيه للطالب، من 2 لـ5 طلاب\n"
     "• الأسعار دي لكل المواد\n"
     "التسليم: من 2 لـ3 أيام."
 )
@@ -935,7 +949,7 @@ def _order_text(chat, data, username="", full_name=""):
     data = data or {}
     service = str(data.get("service") or DEFAULT_SERVICE)
     svc = SERVICES.get(service) or SERVICES[DEFAULT_SERVICE]
-    price = str(data.get("price") or svc["price"])
+    price = str(data.get("price") or service_price(service, data.get("students")))
     user = ("@" + str(username)) if username else "مفيش يوزر"
     return "\n".join([
         "طلب بحث جديد — %s (%s جنيه)" % (svc["short"], price),
@@ -1056,6 +1070,7 @@ def _answer(chat, st, text, username="", full_name=""):
         if not n or n < 2:
             return MSG_BAD_COUNT
         data["students"] = n
+        data["price"] = service_price("group", n)
         st["step"] = "subject"
         return MSG_ASK_SUBJECT
 
