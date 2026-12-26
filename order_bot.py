@@ -81,10 +81,10 @@ BTN_GROUP = "بحث جماعي — 300 جنيه"
 SERVICES = {
     "single": {"label": "بحث فردي (طالب واحد)", "short": "بحث فردي",
                "price": "60", "students": 1,
-               "steps": ("name", "phone", "subject")},
+               "steps": ("name", "phone", "subject", "title")},
     "group": {"label": "بحث جماعي (من 2 إلى 5 طلاب)", "short": "بحث جماعي",
               "price": "300", "students": None,
-              "steps": ("name", "phone", "students", "subject")},
+              "steps": ("name", "phone", "students", "subject", "title", "mates")},
 }
 DEFAULT_SERVICE = "group"
 # الأسئلة بنص واليد بالحرف.
@@ -94,6 +94,10 @@ MSG_BAD_PHONE = "الرقم ده مش شكله رقم موبايل. ابعته �
 MSG_ASK_COUNT = "كم عدد الطلاب في البحث؟ (من 2 لـ5)"
 MSG_BAD_COUNT = "العدد لازم يكون من 2 لـ 5. اكتب العدد تاني."
 MSG_ASK_SUBJECT = "ما هي المادة أو اسم المشروع؟"
+MSG_ASK_TITLE = "اكتب عنوان البحث زي ما تحب يطلع في الغلاف:"
+MSG_BAD_TITLE = "العنوان قصير. اكتب عنوان أوضح للبحث:"
+MSG_ASK_MATES = "اكتب أسماء باقي الطلاب ({n} أسماء، بينهم فاصلة):"
+MSG_BAD_MATES = "محتاج اسم واحد على الأقل. اكتب أسماء باقي الطلاب بينهم فاصلة:"
 # الجملة الأخيرة في رسالة الشكر ثابت لوحده عشان تتغير من مكان واحد.
 MSG_DONE_TAIL = "لو مناسب، حوّل المبلغ كامل مقدم على فودافون كاش وابعت الموضوع — ونبدأ فوراً."
 MSG_DELIVERY_LINE = "مدة التسليم: من 2 لـ3 أيام"
@@ -166,6 +170,9 @@ MSG_STUDENT_PAID = "تم تأكيد التحويل، بدأنا الشغل عل�
 MSG_STUDENT_REJECTED = "إثبات التحويل مش واضح أو المبلغ ناقص، ابعت إثبات تاني."
 MSG_STUDENT_DELIVERED = "تم تسليم بحثك، بالتوفيق."
 MSG_OWNER_PAID = "✅ اتأكد التحويل — الطلب {id} بقى مدفوع."
+MSG_PAPER_STARTED = "الورقة: بدأت على الموقع."
+MSG_PAPER_EXISTS = "الورقة: موجودة بالفعل، مش هتتعمل تاني."
+MSG_PAPER_FAILED = "الورقة: مبدأتش — {reason} (الطلب مدفوع زي ما هو)."
 MSG_OWNER_REJECTED = "🚫 اترفض التحويل — الطلب {id} بقى مرفوض."
 MSG_OWNER_DELIVERED = "📦 اتسلم — الطلب {id} اتقفل."
 MSG_NO_OWNER_CHAT = ("مفيش ADMIN_ID (أو QUREO_TG_CHAT) في الإعدادات، ومن غيره "
@@ -679,9 +686,11 @@ def load_order_states(path=None):
             "ts": float(value.get("ts") or 0),
         }
         # ملفات قديمة ملهاش البيانات دي — بنقراها لو موجودة وبس.
-        for key in ("name", "phone", "subject", "students", "price", "service"):
+        for key in ("name", "phone", "subject", "title", "students", "price", "service"):
             if value.get(key):
                 row[key] = str(value.get(key))
+        if value.get("mates"):
+            row["mates"] = [str(n) for n in value.get("mates") or []]
         _ORDER_STATES[str(order_id)] = row
         loaded += 1
         try:
@@ -898,6 +907,17 @@ def clean_phone(text):
     return digits
 
 
+def clean_names(text):
+    """أسماء مفصولة بفاصلة أو سطر جديد. مش بنقسم على «و» — بتقطع أسماء."""
+    parts = re.split(r"[,\n،;]+", str(text or ""))
+    out = []
+    for part in parts:
+        name = " ".join(part.split())[:80]
+        if name:
+            out.append(name)
+    return out
+
+
 def clean_count(text):
     """عدد الطلاب 1-5، أو 0 لو مش رقم في المدى."""
     digits = _digits_only(text)
@@ -924,6 +944,8 @@ def _order_text(chat, data, username="", full_name=""):
         "الرقم: " + str(data.get("phone") or ""),
         "عدد الطلاب: " + str(data.get("students") or svc["students"] or "1"),
         "المادة / الخدمة: " + str(data.get("subject") or ""),
+        "عنوان البحث: " + (str(data.get("title") or "") or "مفيش"),
+        "باقي الطلاب: " + ("، ".join(data.get("mates") or []) or "مفيش"),
         "اليوزر: " + user,
         "",
         "الشات: " + str(chat),
@@ -986,6 +1008,8 @@ def _finish(chat, data, username="", full_name=""):
         "name": str(data.get("name") or ""),
         "phone": str(data.get("phone") or ""),
         "subject": str(data.get("subject") or ""),
+        "title": str(data.get("title") or ""),
+        "mates": list(data.get("mates") or []),
         "students": str(data.get("students") or ""),
         "price": str(data.get("price") or ""),
         "service": str(data.get("service") or ""),
@@ -1040,6 +1064,31 @@ def _answer(chat, st, text, username="", full_name=""):
         if not subject:
             return MSG_ASK_SUBJECT
         data["subject"] = subject
+        st["step"] = "title"
+        return MSG_ASK_TITLE
+
+    if step == "title":
+        title = " ".join(str(text or "").split())[:200]
+        # عنوان قصير جدًا بيتسأل مرة واحدة، وبعدها بنمشي باللي اتكتب —
+        # الطالب مايتعلقش في سؤال مش عارف يجاوبه.
+        if len(title) < 3 and not data.get("_title_retry"):
+            data["_title_retry"] = 1
+            return MSG_BAD_TITLE
+        data["title"] = title or str(data.get("subject") or "")
+        if "mates" in steps:
+            st["step"] = "mates"
+            return MSG_ASK_MATES.format(n=max(1, int(data.get("students") or 2) - 1))
+        return _finish(chat, data, username=username, full_name=full_name)
+
+    if step == "mates":
+        mates = clean_names(text)
+        need = max(1, int(data.get("students") or 2) - 1)
+        if not mates and not data.get("_mates_retry"):
+            data["_mates_retry"] = 1
+            return MSG_BAD_MATES
+        if not mates:
+            mates = [" ".join(str(text or "").split())[:80]]
+        data["mates"] = mates[:need]
         return _finish(chat, data, username=username, full_name=full_name)
 
     _order_reset(chat)
@@ -1251,6 +1300,59 @@ def _answer_callback(token, callback_id):
         pass
 
 
+def _paper_task_data(order_id, order):
+    """بيانات مهمة البحث اللي بتتبني من الطلب نفسه.
+
+    العنوان هو اللي الطالب كتبه في سؤال «عنوان البحث»، والفريق هو اسمه +
+    أسماء باقي الطلاب في الطلب الجماعي، فكل طالب بياخد قسمه في الورقة.
+    """
+    order = order or {}
+    subject = " ".join(str(order.get("subject") or "").split())
+    name = " ".join(str(order.get("name") or "").split())
+    title = " ".join(str(order.get("title") or "").split()) or subject
+    team = [name] + [str(n).strip() for n in (order.get("mates") or []) if str(n).strip()]
+    return {
+        "task_type": "research",
+        "title": title,
+        "subject": subject,
+        "team": "، ".join(t for t in team if t),
+        "mode": "express",
+        "output_language": "العربية",
+        "created_by": name,
+        "origin_chat": str(order.get("chat") or "").strip(),
+        "order_id": str(order_id),
+    }
+
+
+def _create_paper_for_order(order_id, order, start=None):
+    """بينشئ مهمة البحث للطلب. بيرجّع (الحالة، السبب).
+
+    الحالة: "started" أو "exists" أو "failed". أي فشل هنا مش بيرجّع استثناء
+    ومش بيلمس حالة الطلب — الفلوس أول حاجة، والورقة بعدها.
+    """
+    try:
+        import task_manager as tm
+    except Exception as exc:
+        return ("failed", str(exc)[:150])
+    try:
+        found = tm.find_tasks_by_order([order_id])
+    except Exception:
+        found = {}
+    if found.get(str(order_id)):
+        return ("exists", "")
+    data = _paper_task_data(order_id, order)
+    if not data["title"] or not data["team"]:
+        return ("failed", "بيانات الطلب ناقصة (المادة أو الاسم)")
+    start = start or getattr(tm, "start_research_task", None)
+    if start is None:
+        return ("failed", "محرك الأبحاث مش موجود")
+    try:
+        start(data)
+    except Exception as exc:
+        return ("failed", str(exc)[:150])
+    return ("started", "")
+
+
 def handle_admin(token, cb, send=None):
     """زر إدارة اتداس: صاحب المشروع بس، وكل تغيير بيحصل مرة واحدة.
 
@@ -1279,9 +1381,19 @@ def handle_admin(token, cb, send=None):
                    "delivered": MSG_STUDENT_DELIVERED}.get(action)
     if student_msg and order.get("chat"):
         send(token, order["chat"], student_msg)
-    send(token, owner, {"paid": MSG_OWNER_PAID,
-                        "rejected": MSG_OWNER_REJECTED,
-                        "delivered": MSG_OWNER_DELIVERED}[action].format(id=order_id))
+    owner_text = {"paid": MSG_OWNER_PAID,
+                  "rejected": MSG_OWNER_REJECTED,
+                  "delivered": MSG_OWNER_DELIVERED}[action].format(id=order_id)
+    if action == "paid":
+        # الفلوس اتسجلت فوق خلاص. الورقة بعد كده، وفشلها مش بيرجّع الطلب.
+        outcome, reason = _create_paper_for_order(order_id, order)
+        if outcome == "started":
+            owner_text += "\n" + MSG_PAPER_STARTED
+        elif outcome == "exists":
+            owner_text += "\n" + MSG_PAPER_EXISTS
+        else:
+            owner_text += "\n" + MSG_PAPER_FAILED.format(reason=reason or "سبب غير معروف")
+    send(token, owner, owner_text)
     return action
 
 
