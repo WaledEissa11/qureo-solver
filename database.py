@@ -71,7 +71,30 @@ def _backfill_owner(db):
         pass
 
 
+def _migrate_legacy_db():
+    """أول تشغيل مع Volume: ننقل قاعدة البيانات القديمة بدل ما نبدأ فاضية.
+
+    من غير كده، أول ما Volume يتركب، الموقع بيشوف /data فاضي ويعمل قاعدة
+    جديدة، وكل مهام صاحب الموقع تختفي من الشاشة وهي موجودة في الريبو.
+    """
+    try:
+        from config import BASE_DIR, DATA_DIR
+        legacy = BASE_DIR / "data" / "qureo_v6.db"
+        target = DATA_DIR / "qureo_v6.db"
+        if str(legacy) == str(target) or not legacy.exists() or target.exists():
+            return False
+        target.parent.mkdir(parents=True, exist_ok=True)
+        import shutil
+        shutil.copy2(str(legacy), str(target))
+        print("  [migrate] قاعدة البيانات اتنسخت لـ " + str(target))
+        return True
+    except Exception as e:
+        print("  [migrate] تعذر نسخ قاعدة البيانات القديمة (%s)" % type(e).__name__)
+        return False
+
+
 def init_db():
+    _migrate_legacy_db()
     with get_db() as db:
         # نسخة السكيما: لو القاعدة أحدث من الكود، التشغيل بيكتب في جداول
         # مش فاهمها. نوقف برسالة واضحة بدل ما نخرب الداتا.

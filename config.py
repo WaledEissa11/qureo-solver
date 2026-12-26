@@ -2,7 +2,26 @@ import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_DIR = BASE_DIR / "data"
+
+# على استضافة فيها Volume (زي /data على Railway) بنكتب فيه، وإلا بنرجع
+# لنفس المسار القديم جنب الكود. مفيش متغير بيئة مطلوب، ومفيش تغيير سلوك
+# لما ميكونش فيه Volume.
+VOLUME_DIR = Path(os.getenv("QUREO_VOLUME_DIR") or "/data")
+
+
+def resolve_data_dir(volume=None, fallback=None):
+    """مجلد البيانات: الـVolume لو موجود وبيتكتب فيه، وإلا المجلد جنب الكود."""
+    volume = Path(volume) if volume is not None else VOLUME_DIR
+    fallback = Path(fallback) if fallback is not None else (BASE_DIR / "data")
+    try:
+        if volume.is_dir() and os.access(str(volume), os.W_OK):
+            return volume
+    except Exception:
+        pass
+    return fallback
+
+
+DATA_DIR = resolve_data_dir()
 
 # .env بيتقرأ قبل أي os.getenv — عشان الإعدادات اللي فيه تشتغل فعلًا
 try:

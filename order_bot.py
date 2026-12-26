@@ -33,9 +33,19 @@ import urllib.request
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 ENV_PATH = os.path.expanduser("~/.bahthlab.env")
-# حالات الطلبات بتتخزن في ملف صغير جنب البوت، عشان تفضل بعد أي إعادة تشغيل.
+def _data_dir():
+    """مجلد البيانات: /data لو موجود وبيتكتب فيه (Volume)، وإلا جنب البوت."""
+    try:
+        if os.path.isdir("/data") and os.access("/data", os.W_OK):
+            return "/data"
+    except Exception:
+        pass
+    return BASE
+
+
+# حالات الطلبات بتتخزن في ملف صغير، عشان تفضل بعد أي إعادة تشغيل.
 ORDER_STATE_PATH = os.getenv(
-    "QUREO_ORDER_STATE_FILE", os.path.join(BASE, "order_state.json"))
+    "QUREO_ORDER_STATE_FILE", os.path.join(_data_dir(), "order_state.json"))
 
 # الطلب بيقعد مستني 20 دقيقة، وبعدها بيتشال عشان طلب نصّه ميكملش يفضل معلّق.
 ORDER_TTL_SECONDS = 20 * 60
@@ -256,6 +266,7 @@ MSG_BOT_NO_CONNECTION = (
 MSG_BOT_NETWORK = (
     "مش قادر أوصل لتيليجرام دلوقتي ({reason}). بحاول تاني كل 5 ثواني."
 )
+MSG_DATA_PATH = "حالة الطلبات بتتكتب في: {path}"
 MSG_BOT_CONFLICT = (
     "في نسخة تانية من البوت شغالة على نفس التوكن (تيليجرام: Conflict). "
     "اقفل النسخة التانية عشان يفضل بوت واحد بس بيقرأ الرسايل."
@@ -1148,6 +1159,7 @@ def main():
         return 1
     register_commands(token)
     print(MSG_BOT_RUNNING.format(username="@" + username))
+    print(MSG_DATA_PATH.format(path=ORDER_STATE_PATH))
     threading.Thread(target=_loop, daemon=True).start()
     return 0
 
