@@ -17,6 +17,12 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 ENV_PATH = os.path.expanduser("~/.bahthlab.env")
 OLD_CFG = os.path.join(BASE, ".tg_notify")
 
+# إشعار «البحث خلص» للشاتات المسموحة. صياغته متاخدة من tg_notify
+# («خلص البحث ✅» و«العنوان: ») و«صاحب البحث» هو الاسم اللي task_manager
+# بيسمي بيه اللي طلب البحث. مفيش روابط ولا أرقام هنا.
+MSG_TASK_DONE = "خلص البحث ✅\nالعنوان: {title}"
+MSG_TASK_DONE_BY = "صاحب البحث: {by}"
+
 
 def _read_env():
     out = {}
@@ -93,6 +99,38 @@ def _send(token, chat, text):
         "https://api.telegram.org/bot" + token + "/sendMessage",
         data=data, headers={"Content-Type": "application/json"})
     urllib.request.urlopen(req, timeout=20).read()
+
+
+def notify(title, by=""):
+    """إشعار كل شات مسموح إن بحث خلص. بترجع عدد الشاتات اللي اتبعتلها.
+
+    شات صاحب الموقع (QUREO_TG_CHAT) مش بياخد الرسالة دي: tg_notify.
+    notify_task_done بيبعتهوله ومعاه الـPDF والـWord، فمفيش خبر مكرر.
+    الباقي — اللي عملوا /start — بياخدوا سطر واحد بالعنوان وصاحب البحث.
+    """
+    title = str(title or "").strip()
+    if not title:
+        return 0
+    token, owner_chat = _cfg()
+    if not token:
+        return 0
+    chats = _allowed_chats()
+    if owner_chat:
+        chats.discard(str(owner_chat).strip())
+    if not chats:
+        return 0
+    text = MSG_TASK_DONE.format(title=title)
+    by = str(by or "").strip()
+    if by:
+        text += "\n" + MSG_TASK_DONE_BY.format(by=by)
+    sent = 0
+    for chat in sorted(chats):
+        try:
+            _send(token, chat, text)
+            sent += 1
+        except Exception:
+            pass
+    return sent
 
 
 def _owner():
