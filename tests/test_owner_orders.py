@@ -14,6 +14,10 @@ import unittest
 from unittest import mock
 
 import order_bot
+import task_manager as tm
+import tests.test_acceptance as acc
+
+_REAL_TASKS_BY_ORDER = getattr(order_bot, "_tasks_by_order", None)
 
 OWNER_CHAT = "777"
 STUDENT = "555"
@@ -88,6 +92,12 @@ class _Base(unittest.TestCase):
         order_bot._ORDER_STATES.clear()
         self.addCleanup(order_bot._ORDERS.clear)
         self.addCleanup(order_bot._ORDER_STATES.clear)
+        # التستات دي مالهاش دعوة بقاعدة بيانات الموقع: مفيش ورقة لأي طلب.
+        self._start(mock.patch.object(order_bot, "_tasks_by_order", return_value={}, create=True))
+
+    def _start(self, patcher):
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def add_order(self, order_id, chat=STUDENT, state="new", ts=None,
                   name="أحمد علي", phone="01012345678"):
@@ -274,6 +284,74 @@ class TestThroughTheLoop(_Base):
         self.assertEqual(len(sent), 1, sent)
         self.assertEqual(sent[0][0], OWNER_CHAT)
         self.assertIn("ORD-0005", sent[0][1])
+
+
+class TestThePaperAgainstEachOrder(_Base, acc.TempDB):
+    """الطلب في البوت والورقة في الموقع: /orders بيقول كل طلب وورقته."""
+
+    def setUp(self):
+        _Base.setUp(self)
+        acc.TempDB.setUp(self)
+        # هنا بقى بنقرا القاعدة الحقيقية (المؤقتة بتاعة التست).
+        self._start(mock.patch.object(order_bot, "_tasks_by_order",
+                                      side_effect=_REAL_TASKS_BY_ORDER, create=True))
+
+    def paper(self, order_id, status="completed", title="أثر التحول الرقمي"):
+        task_id = tm.create_task({"task_type": "research", "title": title},
+                                 order_id=order_id)
+        tm.update_task(task_id, status=status)
+        return task_id
+
+    def report(self, now=1_700_000_000):
+        with _env():
+            return order_bot.orders_report(now=now)
+
+    def test_the_order_id_is_saved_with_the_task(self):
+        task_id = self.paper("ORD-0001")
+        saved = json.loads(tm.get_task(task_id)["checkpoint_data"])
+        self.assertEqual(saved["order_id"], "ORD-0001")
+
+    def test_a_paid_order_shows_its_paper_state(self):
+        self.add_order("ORD-0001", state="paid")
+        self.paper("ORD-0001")
+        text = self.report()
+        self.assertIn("ORD-0001 — مدفوع", text)
+        self.assertIn("الورقة: خلصت وجاهزة", text)
+        self.assertNotIn(order_bot.MSG_NO_PAPER, text)
+
+    def test_a_running_paper_shows_its_progress(self):
+        self.add_order("ORD-0001", state="paid")
+        task_id = self.paper("ORD-0001", status="running")
+        tm.update_task(task_id, progress=60)
+        self.assertIn("الورقة: شغالة (60%)", self.report())
+
+    def test_a_paid_order_with_no_paper_says_so_in_words(self):
+        self.add_order("ORD-0001", state="paid")
+        text = self.report()
+        self.assertIn("الورقة: مفيش ورقة اتعملت للطلب ده", text)
+
+    def test_a_new_order_has_no_paper_line(self):
+        self.add_order("ORD-0001", state="new")
+        text = self.report()
+        self.assertIn("ORD-0001 — جديد", text)
+        self.assertNotIn("الورقة:", text)
+
+    def test_a_task_without_an_order_id_shows_against_no_order(self):
+        self.add_order("ORD-0001", state="paid")
+        tm.create_task({"task_type": "research", "title": "بحث من الموقع"})
+        text = self.report()
+        self.assertIn("الورقة: مفيش ورقة اتعملت للطلب ده", text)
+
+    def test_two_papers_for_the_same_order_say_there_is_another(self):
+        self.add_order("ORD-0001", state="paid")
+        self.paper("ORD-0001", title="النسخة الأولى")
+        self.paper("ORD-0001", title="النسخة التانية")
+        self.assertIn("(+1 غيرها)", self.report())
+
+    def test_a_failed_paper_is_shown_as_failed(self):
+        self.add_order("ORD-0001", state="paid")
+        self.paper("ORD-0001", status="failed")
+        self.assertIn("الورقة: فشلت", self.report())
 
 
 if __name__ == "__main__":
