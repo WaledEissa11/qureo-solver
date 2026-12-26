@@ -120,6 +120,10 @@ def thank_you(data):
         "",
         MSG_DONE_TAIL,
     ])
+MSG_ORDERS_EMPTY = "مفيش طلبات مفتوحة دلوقتي. كل الطلبات اتأكدت واتسلمت أو اترفضت."
+MSG_PROOF_ACK = "وصل الإثبات، هنراجعه ونأكد التحويل في أقرب وقت."
+MSG_NO_OPEN_ORDER = ("مفيش طلب مفتوح على الشات ده. ابعت /طلب الأول، "
+                     "وبعد ما تحوّل ابعت صورة التحويل.")
 MSG_CANCELLED = "اتلغى الطلب. لو حابب تبدأ من جديد ابعت /طلب."
 MSG_NOTHING_TO_CANCEL = "مفيش طلب شغال يتلغي. عايز تطلب؟ ابعت /طلب."
 MSG_HINT = "لطلب تنظيم بحث ابعت /طلب."
@@ -274,6 +278,9 @@ MSG_BOT_CONFLICT = (
 
 START_COMMANDS = ("/طلب", "/order", "/start")
 CANCEL_COMMANDS = ("/الغاء", "/cancel")
+# أمر صاحب المشروع بس: الطلبات اللي لسه مفتوحة. مش في منيو تيليجرام
+# عن قصد — الطالب مش محتاج يعرف إنه موجود.
+ORDERS_COMMANDS = ("/orders", "/الطلبات")
 HELP_COMMANDS = ("/help",)
 PRICING_COMMANDS = ("/pricing",)
 ABOUT_COMMANDS = ("/about",)
@@ -486,6 +493,105 @@ def _send(token, chat, text, buttons=None):
     urllib.request.urlopen(req, timeout=20).read()
 
 
+def _send_media(token, chat, file_id, caption="", kind="photo"):
+    """بيبعت صورة أو ملف لصاحب المشروع بنفس الـfile_id اللي تيليجرام بعته.
+
+    مفيش تنزيل ومفيش تخزين: تيليجرام بيقبل الـfile_id تاني على طول.
+    """
+    method = "sendDocument" if kind == "document" else "sendPhoto"
+    field = "document" if kind == "document" else "photo"
+    payload = {"chat_id": chat, field: file_id}
+    caption = str(caption or "").strip()
+    if caption:
+        payload["caption"] = caption[:1000]
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(
+        "https://api.telegram.org/bot" + token + "/" + method,
+        data=data, headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=30).read()
+
+
+def _pick_attachment(msg):
+    """(نوع المرفق، الـfile_id) من رسالة تيليجرام، أو ("", "") لو مفيش."""
+    msg = msg or {}
+    photos = msg.get("photo") or []
+    if photos:
+        best = photos[-1]
+        try:
+            best = max(photos, key=lambda p: int((p or {}).get("file_size") or 0))
+        except Exception:
+            pass
+        file_id = str((best or {}).get("file_id") or "")
+        return ("photo", file_id) if file_id else ("", "")
+    doc = msg.get("document") or {}
+    file_id = str((doc or {}).get("file_id") or "")
+    return ("document", file_id) if file_id else ("", "")
+
+
+def _open_order_for(chat):
+    """آخر طلب للشات ده حالته «جديد» (مستني التحويل)، أو None."""
+    best = None
+    for order_id, order in _ORDER_STATES.items():
+        order = order or {}
+        if str(order.get("chat") or "") != str(chat):
+            continue
+        if str(order.get("state") or "") != "new":
+            continue
+        if best is None or float(order.get("ts") or 0) >= float(best[1].get("ts") or 0):
+            best = (str(order_id), order)
+    return best
+
+
+def _proof_caption(order_id, data, chat, kind="photo", partial=False):
+    """الكابشن اللي بيوصل لصاحب المشروع مع الصورة: الطلب ومين صاحبه."""
+    data = data or {}
+    head = "🧾 إثبات تحويل" if kind == "photo" else "📎 ملف من طالب"
+    if order_id:
+        head += " — الطلب " + str(order_id)
+    elif partial:
+        head += " — قبل ما الطلب يكمل"
+    lines = [head]
+    name = str(data.get("name") or "").strip()
+    phone = str(data.get("phone") or "").strip()
+    if name:
+        lines.append("الاسم: " + name)
+    if phone:
+        lines.append("الرقم: " + phone)
+    lines.append("الشات: " + str(chat))
+    return "\n".join(lines)
+
+
+def handle_attachment(token, chat, kind, file_id, username="", full_name="",
+                      forward=None):
+    """صورة أو ملف من طالب: بيتبعت لصاحب المشروع، والطالب بيطمن.
+
+    بيرجّع رد الطالب، أو "" لو مفيش رد. بيشتغل في أي وقت: في نص الطلب،
+    أو بعد ما الطلب اتعمل، أو من غير أي طلب — ومش بيلمس خطوة الأسئلة.
+    """
+    forward = forward or _send_media
+    chat = str(chat)
+    owner = _owner_id()
+    if not owner or chat == str(owner).strip():
+        return ""  # صاحب المشروع بيبعت ملفات بنفسه: مفيش إشعار لنفسه
+
+    # الطلب لسه في النص: بنبعت اللي اتجمع لحد دلوقتي ونكمل الأسئلة زي ما هي.
+    pending = _order_get(chat)
+    if pending is not None:
+        forward(token, owner, file_id,
+                _proof_caption("", pending.get("data") or {}, chat, kind, partial=True),
+                kind=kind)
+        return MSG_PROOF_ACK
+
+    found = _open_order_for(chat)
+    if found:
+        order_id, order = found
+        forward(token, owner, file_id,
+                _proof_caption(order_id, order, chat, kind), kind=kind)
+        return MSG_PROOF_ACK
+
+    return MSG_NO_OPEN_ORDER
+
+
 def _owner_id():
     """آي دي صاحب المشروع (نفس شات الإشعارات)."""
     return str(_cfg()[1] or "").strip()
@@ -536,11 +642,16 @@ def load_order_states(path=None):
         state = str(value.get("state") or "")
         if state not in ORDER_STATES:
             continue
-        _ORDER_STATES[str(order_id)] = {
+        row = {
             "state": state,
             "chat": str(value.get("chat") or ""),
             "ts": float(value.get("ts") or 0),
         }
+        # ملفات قديمة ملهاش البيانات دي — بنقراها لو موجودة وبس.
+        for key in ("name", "phone", "subject", "students", "price", "service"):
+            if value.get(key):
+                row[key] = str(value.get(key))
+        _ORDER_STATES[str(order_id)] = row
         loaded += 1
         try:
             highest = max(highest, int(str(order_id).split("-")[-1]))
@@ -592,6 +703,71 @@ def _notify_owner(text, buttons=None):
 
 
 # ---------------------------------------------------------------- حالة الطلب
+
+
+_MINUTES = ("دقيقة", "دقيقتين", "دقايق", "دقيقة")
+_HOURS = ("ساعة", "ساعتين", "ساعات", "ساعة")
+_DAYS = ("يوم", "يومين", "أيام", "يوم")
+
+
+def _ar_count(n, forms):
+    """العدد بالمصري: 1 دقيقة، دقيقتين، 3 دقايق، 45 دقيقة."""
+    n = int(n)
+    one, two, few, many = forms
+    if n == 1:
+        return one
+    if n == 2:
+        return two
+    if 3 <= n <= 10:
+        return "%d %s" % (n, few)
+    return "%d %s" % (n, many)
+
+
+def _wait_text(seconds):
+    """«مستني 3 ساعات» — من وقت وصول الطلب."""
+    total = max(0, int(seconds or 0))
+    if total < 60:
+        return "مستني أقل من دقيقة"
+    minutes = total // 60
+    if minutes < 60:
+        return "مستني " + _ar_count(minutes, _MINUTES)
+    hours = minutes // 60
+    if hours < 24:
+        return "مستني " + _ar_count(hours, _HOURS)
+    days = hours // 24
+    rest = hours % 24
+    text = "مستني " + _ar_count(days, _DAYS)
+    if rest:
+        text += " و" + _ar_count(rest, _HOURS)
+    return text
+
+
+def orders_report(now=None):
+    """قايمة الطلبات اللي لسه مفتوحة (جديد أو مدفوع)، الأحدث في الآخر.
+
+    لصاحب المشروع بس. بتقرا من حالة الطلبات المحفوظة، فمفيش أي حاجة
+    بتتبعت لوحدها — هو اللي بيطلبها.
+    """
+    now = time.time() if now is None else float(now)
+    rows = []
+    for order_id, order in _ORDER_STATES.items():
+        order = order or {}
+        if str(order.get("state") or "") not in ("new", "paid"):
+            continue
+        rows.append((float(order.get("ts") or 0), str(order_id), order))
+    if not rows:
+        return MSG_ORDERS_EMPTY
+    rows.sort(key=lambda row: (row[0], row[1]))
+    lines = ["طلبات لسه مفتوحة: %d" % len(rows), ""]
+    for index, (ts, order_id, order) in enumerate(rows, 1):
+        label = "جديد" if str(order.get("state")) == "new" else "مدفوع"
+        lines.append("%d) %s — %s — %s" % (index, order_id, label,
+                                           _wait_text(now - ts)))
+        lines.append((str(order.get("name") or "").strip() or "مفيش اسم") + " — " +
+                     (str(order.get("phone") or "").strip() or "مفيش رقم"))
+        lines.append("شات: " + (str(order.get("chat") or "").strip() or "مفيش"))
+        lines.append("")
+    return "\n".join(lines).rstrip()
 
 
 def _order_get(chat, now=None):
@@ -733,7 +909,17 @@ def _finish(chat, data, username="", full_name=""):
     order_id = _new_order_id()
     data = dict(data or {})
     data["order_id"] = order_id
-    _ORDER_STATES[order_id] = {"state": "new", "chat": str(chat), "ts": time.time()}
+    _ORDER_STATES[order_id] = {
+        "state": "new", "chat": str(chat), "ts": time.time(),
+        # بيانات الطلب بتتحفظ معاه عشان أمر /orders يقدر يعرضه من غير
+        # ما يفتح أي حاجة تانية، ولما إثبات التحويل يوصل نعرف صاحبه.
+        "name": str(data.get("name") or ""),
+        "phone": str(data.get("phone") or ""),
+        "subject": str(data.get("subject") or ""),
+        "students": str(data.get("students") or ""),
+        "price": str(data.get("price") or ""),
+        "service": str(data.get("service") or ""),
+    }
     save_order_states()
     _order_reset(chat)
     _notify_owner(_order_text(chat, data, username=username, full_name=full_name),
@@ -880,6 +1066,14 @@ def reply_for(txt, chat=None, username="", full_name=""):
         had = _order_get(chat) is not None
         _order_reset(chat)
         return MSG_CANCELLED if had else MSG_NOTHING_TO_CANCEL
+
+    if low in ORDERS_COMMANDS:
+        # صاحب المشروع بس. أي حد تاني بياخد نفس رد أي أمر مش معروف،
+        # فمفيش أي إشارة إن الأمر ده موجود.
+        owner = _owner_id()
+        if not owner or str(chat).strip() != owner:
+            return MSG_HINT
+        return orders_report()
 
     st = _order_get(chat) if chat is not None else None
     if st:
@@ -1071,12 +1265,24 @@ def _loop():
                 if not chat:
                     continue
                 sender = msg.get("from") or {}
+                username = str(sender.get("username") or "")
+                full_name = " ".join(
+                    p for p in (sender.get("first_name"),
+                                sender.get("last_name")) if p)
+                kind, file_id = _pick_attachment(msg)
+                if file_id:
+                    # صورة أو ملف: بيروح لصاحب المشروع، وخطوة الأسئلة زي ما هي.
+                    try:
+                        out = handle_attachment(token, chat, kind, file_id,
+                                                username=username, full_name=full_name)
+                        if out:
+                            _send(token, chat, out)
+                    except Exception:
+                        pass
+                    continue
                 try:
-                    out = reply_for(txt, chat=chat,
-                                    username=str(sender.get("username") or ""),
-                                    full_name=" ".join(
-                                        p for p in (sender.get("first_name"),
-                                                    sender.get("last_name")) if p))
+                    out = reply_for(txt, chat=chat, username=username,
+                                    full_name=full_name)
                     if out:
                         _send(token, chat, out, buttons_for(txt, out, chat))
                 except Exception:
