@@ -37,15 +37,24 @@ class TestRoleSelection(unittest.TestCase):
                 mock.patch("waitress.serve", side_effect=fake_serve), \
                 mock.patch("app.init_db"), \
                 mock.patch("app.tm"), \
-                mock.patch("app.app"):
+                mock.patch("app.app"), \
+                mock.patch("tg_bot.start"):
             start.main()
         self.assertEqual(calls, [("0.0.0.0", 8080)])
 
-    def test_the_web_role_never_starts_the_generator_bot(self):
-        """tg_bot بيتشغّل من app.py __main__؛ خدمة الويب مالهاش دعوة بيه."""
+    def test_the_web_role_starts_the_command_bot_once(self):
+        """بوت الأوامر بيتشغّل من دور الويب مرة واحدة بس؛ دور البوت مالوش دعوة بيه
+        (لو اتنين عملوا getUpdates بنفس التوكن تيليجرام بيرجّع 409 والاتنين بيقفوا)."""
         with mock.patch.dict(os.environ, {"QUREO_ROLE": "web", "PORT": "8081"}, clear=True), \
                 mock.patch("waitress.serve"), \
                 mock.patch("app.init_db"), mock.patch("app.tm"), mock.patch("app.app"), \
+                mock.patch("tg_bot.start", create=True) as tg:
+            start.main()
+        self.assertEqual(tg.call_count, 1)
+
+    def test_the_bot_role_never_starts_the_command_bot(self):
+        with mock.patch.dict(os.environ, {"QUREO_ROLE": "bot"}, clear=True), \
+                mock.patch("order_bot.main", return_value=1), \
                 mock.patch("tg_bot.start", create=True) as tg:
             start.main()
         tg.assert_not_called()
@@ -63,6 +72,7 @@ class TestRoleSelection(unittest.TestCase):
                     mock.patch("order_bot.main", return_value=1), \
                     mock.patch("waitress.serve"), mock.patch("app.init_db"), \
                     mock.patch("app.tm"), mock.patch("app.app"), \
+                    mock.patch("tg_bot.start"), \
                     redirect_stdout(buf):
                 start.main()
             self.assertIn(expected, buf.getvalue())
