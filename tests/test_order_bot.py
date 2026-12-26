@@ -91,7 +91,7 @@ class TestOrderHappyPath(unittest.TestCase):
         to_owner = [text for chat, text in sent if chat == OWNER_CHAT]
         self.assertEqual(len(to_owner), 1, sent)
         order = to_owner[0]
-        for piece in ("طلب بحث جديد — بحث جماعي (300 جنيه)",
+        for piece in ("طلب بحث جديد — بحث جماعي (180 جنيه)",
                       "الاسم: أحمد علي", "الرقم: 01012345678",
                       "عدد الطلاب: 3", "اليوزر: @student1", "الشات: 555",
                       "عنوان البحث: أثر التحول الرقمي في مهارات البرمجة",
@@ -565,14 +565,14 @@ class TestServicesAndButtons(unittest.TestCase):
             "مرحباً منى، يسعدنا وجودك معنا. اختر ما تحتاجه من الأزرار.\n\n"
             "اختر الخدمة المناسبة لطلب بحثك:\n\n"
             "1. بحث فردي (طالب واحد) — 60 جنيه\n"
-            "2. بحث جماعي لكل المواد (من 2 إلى 5 طلاب) — 300 جنيه\n\n"
+            "2. بحث جماعي لكل المواد (من 2 إلى 5 طلاب) — 60 جنيه للطالب\n\n"
             "ملحوظة: البحث يتم عمله على جميع المواد الـ4.\n\n"
             "اضغط على زر \"طلب بحث جديد\" بالأسفل لإرسال بياناتك."))
         self.assertEqual(order_bot.BTN_SINGLE, "بحث فردي — 60 جنيه")
-        self.assertEqual(order_bot.BTN_GROUP, "بحث جماعي — 300 جنيه")
+        self.assertEqual(order_bot.BTN_GROUP, "بحث جماعي — 60 جنيه للطالب")
         self.assertEqual(order_bot.welcome_buttons(), [
             [{"text": "بحث فردي — 60 جنيه", "callback_data": "svc:single"}],
-            [{"text": "بحث جماعي — 300 جنيه", "callback_data": "svc:group"}],
+            [{"text": "بحث جماعي — 60 جنيه للطالب", "callback_data": "svc:group"}],
         ])
 
     def test_welcome_uses_the_first_name_from_telegram(self):
@@ -733,7 +733,7 @@ class TestServicesAndButtons(unittest.TestCase):
             self.assertEqual(order_bot.reply_for("/pricing", chat=81), (
                 "الأسعار:\n"
                 "• بحث فردي (طالب واحد) — 60 جنيه\n"
-                "• بحث جماعي (من 2 لـ5 طلاب) — 300 جنيه\n"
+                "• بحث جماعي (من 2 لـ5 طلاب) — 60 جنيه للطالب\n"
                 "• الأسعار دي لكل المواد\n"
                 "التسليم: من 2 لـ3 أيام."))
             self.assertEqual(order_bot.reply_for("/about", chat=81), (
@@ -799,7 +799,7 @@ class TestServicesAndButtons(unittest.TestCase):
 
     def test_each_button_starts_its_own_flow(self):
         cases = (("single", "60", "بحث فردي (طالب واحد)"),
-                 ("group", "300", "بحث جماعي (من 2 إلى 5 طلاب)"))
+                 ("group", "60", "بحث جماعي (من 2 إلى 5 طلاب)"))
         for service, price, label in cases:
             with self.subTest(service=service):
                 order_bot._ORDERS.clear()
@@ -954,7 +954,7 @@ class TestServicesAndButtons(unittest.TestCase):
 
     def test_order_message_carries_the_service_and_the_price(self):
         cases = (("single", "بحث فردي (طالب واحد)", "60", None),
-                 ("group", "بحث جماعي (من 2 إلى 5 طلاب)", "300", "3"))
+                 ("group", "بحث جماعي (من 2 إلى 5 طلاب)", "180", "3"))
         for service, label, price, count in cases:
             with self.subTest(service=service):
                 order_bot._ORDERS.clear()
@@ -998,7 +998,7 @@ class TestAutoReplies(unittest.TestCase):
         for q in ("بكام؟", "السعر كام", "سعر البحث", "كام", "بكام البحث"):
             self.assertEqual(self._ask(q), order_bot.MSG_AUTO_PRICE, q)
         self.assertIn("60", order_bot.MSG_AUTO_PRICE)
-        self.assertIn("300", order_bot.MSG_AUTO_PRICE)
+        self.assertIn("60 جنيه للطالب", order_bot.MSG_AUTO_PRICE)
         self.assertIn("كل المواد", order_bot.MSG_AUTO_PRICE)
 
     def test_duration_questions(self):
@@ -1091,7 +1091,7 @@ class TestAutoReplies(unittest.TestCase):
         for q in ("كام طالب", "جماعي ولا فردي", "المجموعة", "عدد الطلاب", "فريق"):
             self.assertEqual(self._ask(q), order_bot.MSG_AUTO_TEAM, q)
         self.assertIn("60", order_bot.MSG_AUTO_TEAM)
-        self.assertIn("300", order_bot.MSG_AUTO_TEAM)
+        self.assertIn("60 جنيه للطالب", order_bot.MSG_AUTO_TEAM)
 
     def test_references_questions(self):
         for q in ("المراجع", "عندكم مراجع؟", "المصادر", "مصادر", "مرجع"):
