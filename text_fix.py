@@ -71,20 +71,29 @@ def fix_paper_lists(data):
 # عربية. اللي مش مقصود خالص: أسماء منتجات ومصطلحات ومتغيرات ومعادلات.
 # عشان كده القايمة بقت «كلمات ضوضاء» مش «كلمات مسموحة»: أي كلمة مش في القايمة
 # دي بتفضل زي ما هي. اللي مش متأكدين منه بيتحفظ، مش بيتمسح.
+# كلمات بايثون اللي بتظهر في نص عربي عن البرمجة («حلقة for»، «الشرط if»).
+# دي بتتشال من قايمة الضوضاء: حذفها من جملة عربية بيمسح معنى الطالب.
+_PROGRAMMING_WORDS = {
+    "for", "while", "if", "elif", "else", "in", "and", "or", "not", "is",
+    "import", "from", "def", "class", "return", "print", "len", "range",
+    "True", "False", "None",
+}
+
 _STRAY_WORDS = {
-    "the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "with",
+    "the", "a", "an", "of", "to", "on", "with",
     "by", "as", "at", "from", "into", "about", "over", "after", "before",
     "between", "during", "without", "within", "upon", "via", "per",
-    "is", "are", "was", "were", "be", "been", "being", "am",
+    "are", "was", "were", "be", "been", "being", "am",
     "this", "that", "these", "those", "it", "its", "their", "they", "them",
     "we", "you", "he", "she", "his", "her", "our", "us",
-    "not", "but", "if", "then", "than", "so", "such", "also", "very",
+    "but", "then", "than", "so", "such", "also", "very",
     "can", "could", "should", "would", "will", "shall", "may", "might",
     "must", "more", "most", "some", "any", "all", "each", "other",
-    "however", "therefore", "thus", "hence", "whereas", "while",
+    "however", "therefore", "thus", "hence", "whereas",
 }
 
 _LATIN_TOKEN = re.compile(r"\b[A-Za-z][A-Za-z0-9._\-]*\b")
+_EMPTY_BRACKETS = re.compile(r"\(\s*\)|\[\s*\]|（\s*）")
 
 
 def _strip_stray_english(text):
@@ -109,13 +118,30 @@ def _strip_stray_english(text):
     def _replace(match):
         nonlocal removed
         token = match.group(0)
+        # حرف واحد (a, i, x, n) متغير رياضي، مش كلمة دخيلة: «a = b» في
+        # معادلة كان بيطلع «= b» لما الـa تتشال.
+        if len(token) == 1:
+            return token
+        # حاجة ملزوقة في معامل (= + - / ^ < >) جزء من معادلة أو كود.
+        _prev = work[match.start() - 1:match.start()]
+        _next = work[match.end():match.end() + 1]
+        # لازم نتحقق إن فيه حرف فعلًا: "" in "=+-*/" بترجّع True في بايثون،
+        # فكانت أي كلمة في أول السطر أو آخره بتفضل من غير ما تتشال.
+        if (_prev and _prev in "=+-*/^<>") or (_next and _next in "=+-*/^<>"):
+            return token
         # كلمة ضوضاء صغيرة كلها حروف صغيرة؟ تتشال. غير كده تفضل زي ما هي.
-        if token.islower() and token in _STRAY_WORDS:
+        # كلمات البرمجة (for/if/in) مستثناة: وجودها في جملة عربية مقصود.
+        if token.islower() and token in _STRAY_WORDS \
+                and token not in _PROGRAMMING_WORDS:
             removed += 1
             return ""
         return token
 
     result = _LATIN_TOKEN.sub(_replace, work)
+    # أقواس فضلت فاضية بعد ما الكلمة اللي جواها اتشالت: «الشيفرة () في».
+    # شكلها غلط في البحث، والطالب بياخد ورقة فيها أقواس من غير محتوى.
+    # (قبل إرجاع الروابط المحمية، عشان مفيش رابط يتعدل)
+    result = _EMPTY_BRACKETS.sub("", result)
     for idx, orig in enumerate(protected):
         result = result.replace("\uE000" + str(idx) + "\uE001", orig)
     result = re.sub(r"\s{2,}", " ", result)

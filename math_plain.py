@@ -63,6 +63,11 @@ def _script(text, table, sign):
 def _plain_span(span):
     """جوه معادلة: بنحوّل الأوامر والأسس والكسور لنص عادي."""
     s = str(span or "")
+    # بيئات LaTeX: \begin{equation}a=b\end{equation}. من غير الشيل هنا،
+    # «begin» و«end» بيتشالوا كأوامر عادية واسم البيئة بيلزق في المعادلة:
+    # النص بيطلع «equation=bequation» في وسط البحث.
+    s = re.sub(r"\\begin\s*\{[^{}]*\}", "", s)
+    s = re.sub(r"\\end\s*\{[^{}]*\}", "", s)
     # الكسور: \frac{a}{b} → (a)/(b)، وبنكررها للكسور المتداخلة
     for _ in range(6):
         new = re.sub(r"\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"(\1)/(\2)", s)

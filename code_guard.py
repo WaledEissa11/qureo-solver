@@ -22,9 +22,11 @@ _CODE_START = re.compile(
     r"try|except|finally|with|pass|break|continue|assert|raise|yield|global|"
     r"nonlocal|del|#|@)\b")
 # إسناد أو نداء دالة أو فهرسة: علامات السطر الكودي.
-_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\s*(?:[-+*/%]|//|\*\*)?=[^=]")
-_CALL = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\s*\(")
-_INDEX = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]")
+# الأسماء محدودة الطول: بلا حد، البحث على سطر لاتيني طويل بيرجع لورا
+# لكل طول ممكن وبيبقى تربيعي (20 ألف حرف = ثواني).
+_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,60}\s*(?:[-+*/%]|//|\*\*)?=[^=]")
+_CALL = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,60}\s*\(")
+_INDEX = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,60}\[[^\]]{0,200}\]")
 # سطر رموز بحت (قوس مقفول، شرطة، إلخ) جوه بلوك كود.
 _SYMBOLS_ONLY = re.compile(r"^[\s()\[\]{}<>=+\-*/%:;,.#'\"|&^~!]+$")
 
@@ -88,6 +90,42 @@ def split_trailing_code(line):
     return s, ""
 
 
+# نداء دالة جوه جملة عربية: print("hi")، len(items)، str.strip().
+# الاسم لازم يكون حرفين على الأقل عشان «n(n-1)/2» تفضل معادلة مش كود.
+_INLINE_CALL_START = re.compile(r"(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_.]{1,80}\s*\()")
+_MAX_CALL = 400  # أطول نداء معقول؛ أطول من كده مش كود، وبنحتفظ بالسطر زي ما هو
+
+
+def split_inline_call(line):
+    """جملة عربية وفي نصها نداء دالة: بيرجّع [نص، كود، نص] أو [السطر].
+
+    الشكل ده كان بيعدّي على bidi كأنه جملة عربية، فـ«print("hi")» بتطلع
+    («hi»("print — الكود بيتقلب والأقواس تروح مكان غلط.
+
+    القوس المقفول بيتلاقى بالبحث المباشر مش بـregex متداخل: الـregex اللي
+    كان فيه {1,80} جوه {0,400} كان بياخد ثواني على سطر طويل من حروف لاتينية.
+    """
+    s = str(line or "")
+    if not _ARABIC_RE.search(s):
+        return [s]
+    m = _INLINE_CALL_START.search(s)
+    if not m:
+        return [s]
+    close = s.find(")", m.end())
+    if close == -1 or close - m.end() > _MAX_CALL or "(" in s[m.end():close]:
+        return [s]
+    before = s[:m.start(1)].rstrip(" ،-–—")
+    call = s[m.start(1):close + 1].strip()
+    after = s[close + 1:].lstrip(" :،-–—")
+    parts = []
+    if before.strip():
+        parts.append(before)
+    parts.append(call)
+    if after.strip():
+        parts.append(after)
+    return parts
+
+
 def break_inline_code(text):
     """بيحوّل «جملة عربية: def f(x):» لسطرين: الجملة، وبعدها الكود."""
     if not isinstance(text, str) or not text:
@@ -100,7 +138,7 @@ def break_inline_code(text):
                 out.append(prose)
             out.append(code)
         else:
-            out.append(line)
+            out.extend(split_inline_call(line))
     return "\n".join(out)
 
 
