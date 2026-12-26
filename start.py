@@ -9,9 +9,110 @@ Railway بياخد أمر تشغيل واحد من railway.json لكل خدمة�
 
 من غير QUREO_ROLE السلوك زي ما هو بالحرف: البوت.
 """
+import base64
 import os
 import sys
+import threading
 import time
+from urllib.parse import unquote, urlsplit, urlunsplit
+
+
+# --- الإبقاء صاحي ---------------------------------------------------------
+# خدمة الويب على خطة Railway المجانية بتنام لو مفيش ترافيك داخل. البوت شغال
+# على طول (بيسأل تيليجرام)، فبنسخدمه إنه يقرص على الموقع كل 9 دقايق.
+# المسار اللي بيتقرص عليه هو /health: مسار صحة مسموح من غير باسورد، بينما
+# الصفحة الرئيسية بترجع 401 لما QUREO_BASIC_AUTH متظبط (وهو متظبط في النشر).
+#
+# من غير QUREO_WEB_URL: مفيش ثريد، مفيش لوج، مفيش أي حاجة.
+KEEPALIVE_URL_ENV = "QUREO_WEB_URL"
+KEEPALIVE_FIRST_DELAY = 60        # أول قرصة بعد دقيقة
+KEEPALIVE_INTERVAL = 9 * 60       # وبعد كده كل 9 دقايق
+KEEPALIVE_TIMEOUT = 20
+KEEPALIVE_PATH = "/health"
+
+
+def _keepalive_target():
+    """الرابط اللي هيتقرص عليه، من QUREO_WEB_URL. فاضي = مفيش keep-alive.
+
+    لو المتغير عنوان خدمة بس (من غير مسار) بنكمل /health، ولو فيه مسار بنسيبه
+    زي ما هو. اليوزر والباسورد لو موجودين في الرابط بيتحوّلوا لـAuthorization
+    وبيتشالوا من العنوان، عشان مايظهروش في أي لوج أو استثناء.
+    """
+    raw = (os.getenv(KEEPALIVE_URL_ENV) or "").strip()
+    if not raw:
+        return ""
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        parts = urlsplit(raw)
+    except Exception:
+        return ""
+    if not parts.netloc or not parts.hostname:
+        return ""
+    path = (parts.path or "").rstrip("/")
+    if not path:
+        path = KEEPALIVE_PATH
+    netloc = parts.hostname
+    try:
+        if parts.port:
+            netloc = "%s:%d" % (netloc, parts.port)
+    except Exception:
+        pass
+    return urlunsplit((parts.scheme, netloc, path, parts.query, ""))
+
+
+def _keepalive_auth(url):
+    """هيدر المصادقة لو الرابط الأصلي فيه يوزر/باسورد. مش بنطبع الرابط أبدًا."""
+    raw = (os.getenv(KEEPALIVE_URL_ENV) or "").strip()
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        parts = urlsplit(raw)
+        if not parts.username:
+            return {}
+        cred = "%s:%s" % (unquote(parts.username), unquote(parts.password or ""))
+        token = base64.b64encode(cred.encode("utf-8")).decode("ascii")
+        return {"Authorization": "Basic " + token}
+    except Exception:
+        return {}
+
+
+def _keepalive_ping(url):
+    """طلب واحد على الموقع. بيرمي لو فشل — اللي بينادي هو اللي بيمسك."""
+    import urllib.request
+    headers = {"User-Agent": "QUREO-keepalive/1.0"}
+    headers.update(_keepalive_auth(url))
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=KEEPALIVE_TIMEOUT) as resp:
+        resp.read(512)
+        return getattr(resp, "status", 0)
+
+
+def _keepalive_loop(url):
+    """ثريد الإبقاء صاحي: مفيش استثناء بيخرج منه، ومهما فشل القرص البوت مكمّل."""
+    try:
+        time.sleep(KEEPALIVE_FIRST_DELAY)
+        while True:
+            try:
+                _keepalive_ping(url)
+            except Exception as e:
+                # سطر واحد لكل فشل، ومن غير الرابط (ممكن يكون فيه باسورد).
+                reason = getattr(e, "code", None) or type(e).__name__
+                print("BAHTHLAB keepalive: ping failed (%s)" % reason, flush=True)
+            time.sleep(KEEPALIVE_INTERVAL)
+    except Exception:
+        pass
+
+
+def start_keepalive():
+    """بيبدأ الثريد ويرجّعه، أو None لو QUREO_WEB_URL مش متظبط."""
+    url = _keepalive_target()
+    if not url:
+        return None
+    thread = threading.Thread(target=_keepalive_loop, args=(url,),
+                              name="qureo-keepalive", daemon=True)
+    thread.start()
+    return thread
 
 
 def _role():
@@ -44,6 +145,8 @@ def run_bot():
     code = order_bot.main()
     if code:
         return code
+    # البوت بدأ بيقرص على تيليجرام — دلوقتي ينفع يقرص على الموقع كمان.
+    start_keepalive()
     while True:
         time.sleep(3600)
 
