@@ -93,10 +93,18 @@ def prebuild_pdf(task_id, result, delay=3.0):
         pass
 
 
-def create_task(initial_data=None, created_by=""):
+def create_task(initial_data=None, created_by="", origin_chat=""):
+    """origin_chat = الشات اللي طلب البحث، لو الطلب جه من تيليجرام.
+
+    بيتحفظ جوه checkpoint_data مع باقي بيانات المهمة، فبيرجع مع original في
+    الـworker من غير عمود جديد. المهام اللي بتتعمل من الموقع ملهاش شات.
+    """
     task_id = uuid.uuid4().hex[:12]
     ts = now()
-    data = initial_data if initial_data else {}
+    data = dict(initial_data) if initial_data else {}
+    origin = str(origin_chat or data.get("origin_chat") or "").strip()[:40]
+    if origin:
+        data["origin_chat"] = origin
     cp = json.dumps(data, ensure_ascii=False)
     kind, title = task_label(data)
     who = str(created_by or data.get("created_by") or "").strip()[:40]
@@ -278,14 +286,16 @@ def _ai_worker(task_id, stop_event):
             tg_notify.notify_task_done(task_id, result, original)
         except Exception as _tg_e:
             add_log(task_id, "تعذر إرسال تيليجرام: " + str(_tg_e)[:120])
-        # إشعار تليجرام لكل اللي عملوا /start، باسم صاحب البحث الحقيقي
+        # إشعار الشات اللي طلب البحث (لو مسجّل) + شات صاحب الموقع، باسم صاحب البحث
         try:
             import tg_bot
             _ttl = str((result or {}).get("title") or task.get("title") or "").strip()
             _by = str(task.get("created_by")
                       or original.get("created_by") or "").strip()
+            _origin = str(task.get("origin_chat")
+                          or original.get("origin_chat") or "").strip()
             if _ttl:
-                tg_bot.notify(_ttl, _by)
+                tg_bot.notify(_ttl, _by, _origin)
         except Exception:
             pass
         # بناء الـPDF في الخلفية عشان يبقى جاهز لما يدوس تحميل
@@ -508,7 +518,8 @@ def _create_and_launch(task_data, label="task"):
             raise RuntimeError(
                 f"في {MAX_CONCURRENT_TASKS} مهام شغالة بالفعل. استنى واحدة تخلص أو قف واحدة الأول.")
         task_id = create_task(initial_data=task_data,
-                              created_by=task_data.get("created_by") or "")
+                              created_by=task_data.get("created_by") or "",
+                              origin_chat=task_data.get("origin_chat") or "")
         try:
             if not _launch_task(task_id):
                 raise RuntimeError(f"Could not start {label}")
