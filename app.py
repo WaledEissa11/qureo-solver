@@ -455,6 +455,29 @@ def _pdf_cache_file(task_id, template):
     return tm.pdf_cache_path(task_id, template)
 
 
+GATE_BLOCKED_MESSAGE = "الملف لسه بيتجهز، جرّب تاني بعد شوية."
+
+
+def _gate_pdf_or_block(pdf_bytes, result, task_id):
+    """بوابة التسليم: الورقة متخرجش للطالب غير وهي عدّاة.
+
+    أي عطل في البوابة نفسها = منع، مش تعدية. الفشل بيروح للأدمن بس.
+    """
+    try:
+        import delivery_gate as _gate
+
+        def _notify(msg):
+            try:
+                import order_bot
+                order_bot._notify_owner(msg)
+            except Exception:
+                pass
+
+        return _gate.gate_or_block(pdf_bytes, result, task_id, notify=_notify)
+    except Exception:
+        return False, [{"check": "gate_crash", "page": 0, "detail": "بوابة التسليم وقعت"}]
+
+
 @app.route("/api/tasks/<task_id>/pdf", methods=["GET"])
 def task_pdf(task_id):
     task = tm.get_task(task_id)
@@ -476,6 +499,9 @@ def task_pdf(task_id):
             if os.path.exists(cache) and os.path.getsize(cache) > 800:
                 with open(cache, "rb") as f:
                     data = f.read()
+                _ok, _fails = _gate_pdf_or_block(data, result, task_id)
+                if not _ok:
+                    return jsonify({"error": GATE_BLOCKED_MESSAGE}), 503
                 from flask import Response
                 return Response(
                     data, mimetype="application/pdf",
@@ -502,6 +528,9 @@ def task_pdf(task_id):
                 f.write(data)
         except Exception:
             pass
+    _ok, _fails = _gate_pdf_or_block(data, result, task_id)
+    if not _ok:
+        return jsonify({"error": GATE_BLOCKED_MESSAGE}), 503
     from flask import Response
     return Response(
         data,
