@@ -179,20 +179,24 @@ def plain_math(text):
         changes[0] += 1
         return _plain_span(inner)
 
-    # ١) المعادلة الظاهرة بتتحوّل الأول، حتى لو الفقرة كلها معادلة وcode_guard
-    # شايفها بلوك كود. قبل كده كانت بتفضل LaTeX، وstrip_leftovers بعديها
-    # تمسح أوامرها وتطلع أرقام ومتغيرات ملزوقة (x = -b b^2-4ac2a).
+    # فقرة كلها معادلة ظاهرة واحدة: code_guard بيشوف السطر ده كود (فيه \ و$$)،
+    # فبنحوّلها قبل فحص الكود. تحويلها بعد كده كان بيخلي strip_leftovers تمسح
+    # أوامرها وتطلع أرقام ومتغيرات ملزوقة (x = -b b^2-4ac2a).
+    _only_display = bool(_DISPLAY_SPAN_RE.fullmatch(str(text or "").strip()))
+    if not _only_display:
+        if code_guard.has_code(text):
+            # الكود بيتحوّل زيه زي النص؟ لأ: الـ\ والرموز جزء من الكود —
+            # وتحويل المعادلات قبل الفحص هنا كان بيمسح \\ من جوه الكود
+            # (r"\\(abc\\)" يبقى r"abc") وده بيكسر الـ regex.
+            total = [0]
+
+            def _prose(chunk):
+                o, n = plain_math(chunk)
+                total[0] += n
+                return o
+
+            return code_guard.map_prose(text, _prose), total[0]
     out = _DISPLAY_SPAN_RE.sub(_repl, text)
-    if code_guard.has_code(out):
-        # الكود بيتحوّل زيه زي النص؟ لأ: الـ\ والرموز جزء من الكود.
-        total = [0]
-
-        def _prose(chunk):
-            o, n = plain_math(chunk)
-            total[0] += n
-            return o
-
-        return code_guard.map_prose(out, _prose), changes[0] + total[0]
     # ٢) معادلات سطرية باقية $...$
     out = _SPAN_RE.sub(_repl, out)
     if "\\" in out:

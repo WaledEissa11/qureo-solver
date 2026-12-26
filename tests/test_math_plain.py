@@ -58,6 +58,16 @@ class TestPlainMath(unittest.TestCase):
         self.assertEqual(out, "x = (a)/(b)")
         self.assertFalse(LEFTOVERS.search(out))
 
+    def test_code_with_escaped_brackets_is_untouched(self):
+        """الكود خط أحمر: \\( و\\[ جوه سطر كود مش معادلات.
+
+        قبل الحماية دي كان تحويل المعادلات الظاهرة بيمسح الـ\\ من جوه الكود:
+        r"\\(abc\\)" كان يبقى r"abc"، والـ regex يتكسر من غير ما حد ياخد باله.
+        """
+        for code in ('```python\npattern = r"\\(abc\\)"\n```',
+                     '```python\nx = re.sub(r"\\[(.+?)\\]", "", s)\n```'):
+            self.assertEqual(self.mp.plain_math(code), (code, 0), code)
+
     def test_plain_arabic_is_untouched(self):
         text = "نص عربي عادي بدون أي رياضيات، ومفيهوش أي رموز."
         self.assertEqual(self.mp.plain_math(text), (text, 0))
