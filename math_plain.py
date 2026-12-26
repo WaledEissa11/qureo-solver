@@ -60,6 +60,55 @@ def _script(text, table, sign):
     return sign + t
 
 
+def _brace_group(s, i):
+    """بيقرا مجموعة أقواس متوازنة من s[i] (لازم تكون {) ويرجّع (اللي جواها، آخر مكان).
+
+    الـregex بـ[^{}] مش بيعرف ياخد \frac{-b \pm \sqrt{b^2-4ac}}{2a}، لأن
+    البسط فيه أقواس جوّاه. النتيجة كانت البسط والمقام يلزقوا في بعض من غير
+    كسر: x = -b ± √(b²-4ac)2a — وده غلط رياضيًا.
+    """
+    if i >= len(s) or s[i] != "{":
+        return None, i
+    depth, j = 0, i
+    while j < len(s):
+        if s[j] == "{":
+            depth += 1
+        elif s[j] == "}":
+            depth -= 1
+            if depth == 0:
+                return s[i + 1:j], j + 1
+        j += 1
+    return None, i
+
+
+def _replace_command_groups(s, command, build):
+    """بيمشي على أمر زي \frac أو \sqrt وبياخد مجموعاته المتوازنة."""
+    pat = re.compile(r"\\" + command + r"\b\s*")
+    out, i = [], 0
+    while True:
+        m = pat.search(s, i)
+        if not m:
+            out.append(s[i:])
+            break
+        out.append(s[i:m.start()])
+        args, j = [], m.end()
+        while len(args) < build[1]:
+            while j < len(s) and s[j].isspace():
+                j += 1
+            got, j = _brace_group(s, j)
+            if got is None:
+                break
+            args.append(got)
+        if len(args) == build[1]:
+            out.append(build[0](*args))
+            i = j
+        else:
+            # مش بالشكل المتوقع: نسيب الأمر زي ما هو ونكمل بعده
+            out.append(s[m.start():m.end()])
+            i = m.end()
+    return "".join(out)
+
+
 def _plain_span(span):
     """جوه معادلة: بنحوّل الأوامر والأسس والكسور لنص عادي."""
     s = str(span or "")
@@ -68,13 +117,20 @@ def _plain_span(span):
     # النص بيطلع «equation=bequation» في وسط البحث.
     s = re.sub(r"\\begin\s*\{[^{}]*\}", "", s)
     s = re.sub(r"\\end\s*\{[^{}]*\}", "", s)
-    # الكسور: \frac{a}{b} → (a)/(b)، وبنكررها للكسور المتداخلة
+    # الكسور: \frac{a}{b} → (a)/(b)، وبالأقواس المتوازنة عشان البسط اللي
+    # جواه \sqrt أو كسر تاني يتقرا صح. بنكررها للكسور المتداخلة.
     for _ in range(6):
-        new = re.sub(r"\\[dt]?frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}", r"(\1)/(\2)", s)
+        new = _replace_command_groups(
+            s, r"[dt]?frac", (lambda a, b: "(" + a.strip() + ")/(" + b.strip() + ")", 2))
         if new == s:
             break
         s = new
-    s = re.sub(r"\\sqrt\s*\{([^{}]*)\}", r"√(\1)", s)
+    for _ in range(6):
+        new = _replace_command_groups(
+            s, "sqrt", (lambda a: "√(" + a.strip() + ")", 1))
+        if new == s:
+            break
+        s = new
     # \text{...} وشركاها: النص زي ما هو
     for _ in range(6):
         new = re.sub(r"\\(?:text|textrm|mathrm|mathbf|mathit|operatorname|mbox)"
@@ -103,6 +159,10 @@ def _plain_span(span):
     return s.strip()
 
 
+# أقواس المعادلة الظاهرة: $$...$$ أو \[...\] أو \(...\)
+_DISPLAY_SPAN_RE = re.compile(r"\$\$(.+?)\$\$|\\\[(.+?)\\\]|\\\((.+?)\\\)", re.S)
+
+
 def plain_math(text):
     """بيرجّع (النص بعد التحويل، عدد المعادلات اللي اتحوّلت).
 
@@ -110,16 +170,6 @@ def plain_math(text):
     """
     if not isinstance(text, str) or not text:
         return text, 0
-    if code_guard.has_code(text):
-        # الكود بيتحوّل زيه زي النص؟ لأ: الـ\ والرموز جزء من الكود.
-        total = [0]
-
-        def _prose(chunk):
-            out, n = plain_math(chunk)
-            total[0] += n
-            return out
-
-        return code_guard.map_prose(text, _prose), total[0]
     if not _SPAN_RE.search(text) and "\\" not in text:
         return text, 0
     changes = [0]
@@ -129,7 +179,22 @@ def plain_math(text):
         changes[0] += 1
         return _plain_span(inner)
 
-    out = _SPAN_RE.sub(_repl, text)
+    # ١) المعادلة الظاهرة بتتحوّل الأول، حتى لو الفقرة كلها معادلة وcode_guard
+    # شايفها بلوك كود. قبل كده كانت بتفضل LaTeX، وstrip_leftovers بعديها
+    # تمسح أوامرها وتطلع أرقام ومتغيرات ملزوقة (x = -b b^2-4ac2a).
+    out = _DISPLAY_SPAN_RE.sub(_repl, text)
+    if code_guard.has_code(out):
+        # الكود بيتحوّل زيه زي النص؟ لأ: الـ\ والرموز جزء من الكود.
+        total = [0]
+
+        def _prose(chunk):
+            o, n = plain_math(chunk)
+            total[0] += n
+            return o
+
+        return code_guard.map_prose(out, _prose), changes[0] + total[0]
+    # ٢) معادلات سطرية باقية $...$
+    out = _SPAN_RE.sub(_repl, out)
     if "\\" in out:
         before = out
         out = _plain_span(out)

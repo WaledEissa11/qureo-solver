@@ -642,12 +642,32 @@ _INDEX_KEYS = (
 )
 
 
+# بنود الفهرس اللي بتخص الأبحاث الفردية كلها (الموديل بيبعتها كبند واحد)
+_IND_WORDS = ("فردي", "فردية", "أبحاث", "individual", "students")
+
+
+def _is_individual_item(text):
+    low = str(text or "").lower()
+    return any(w in low for w in _IND_WORDS)
+
+
+def _ind_item_label(idx, sec):
+    """بند الفهرس لبحث طالب واحد: رقمه واسمه."""
+    name = str((sec or {}).get("student_name") or "").strip()
+    if _EN:
+        return "Individual Research %d%s" % (idx + 1, (" — " + name) if name else "")
+    return "البحث الفردي %d%s" % (idx + 1, (" — " + name) if name else "")
+
+
 def _index_page_for(label, pages):
     """أول صفحة بتخص القسم اللي الفهرس بيشاور عليه."""
     text = str(label or "")
     for word, key in _INDEX_KEYS:
         if word in text:
-            return pages.get(key)
+            got = pages.get(key)
+            # الأبحاث الفردية بقت ليستة صفحات (صفحة لكل طالب)، ومش بنستخدمها
+            # هنا: البنود بتاعتهم بتتكتب في مكان تاني.
+            return got if not isinstance(got, list) else None
     return None
 
 
@@ -695,7 +715,26 @@ def _build_ministry_pdf(font, result, pages=None):
         idx_items.append("المراجع والمصادر")
     if not any(("إقرار" in str(_x) or "ذكاء" in str(_x)) for _x in idx_items):
         idx_items.append("إقرار استخدام الذكاء الاصطناعي")
+    # بند واحد لكل طالب: المدرس بيدور على صفحة طالب بعينه، والبند الواحد
+    # «الأبحاث الفردية للطلاب» كان بيوديه لأول طالب بس.
+    _students = list(result.get("individual_research") or [])
+    _ind_pages = list((pages or {}).get("individual") or [])
+    if _students and not any(_is_individual_item(_x) for _x in idx_items):
+        _pos = 3 if len(idx_items) >= 3 else len(idx_items)
+        idx_items.insert(_pos, _txt("الأبحاث الفردية للطلاب", "Individual Research"))
+    _ind_done = False
     for it in idx_items:
+        if _is_individual_item(it):
+            if _ind_done:
+                continue
+            _ind_done = True
+            for _j, _sec in enumerate(_students):
+                _line = _ind_item_label(_j, _sec)
+                if _j < len(_ind_pages):
+                    _line = f"{_line}  ....  {_ind_pages[_j]}"
+                pdf.cell(0, 8, _ar(_line), align=_al())
+                pdf.ln(8)
+            continue
         line = str(it)
         if pages:
             page_no = _index_page_for(it, pages)
@@ -708,9 +747,10 @@ def _build_ministry_pdf(font, result, pages=None):
     marks["intro"] = pdf.page_no() + 1
     _section(pdf, _txt("المقدمة المشتركة", "Introduction"), result.get("introduction") or "")
 
-    # 4) الأبحاث الفردية
-    marks["individual"] = pdf.page_no() + 1
+    # 4) الأبحاث الفردية — صفحة بداية كل طالب على حدة، عشان الفهرس
+    marks["individual"] = []
     for i, sec in enumerate(result.get("individual_research") or [], 1):
+        marks["individual"].append(pdf.page_no() + 1)
         _individual(pdf, sec, i)
 
     # 5) التطبيق العملي

@@ -122,8 +122,16 @@ def notify_task_done(task_id, result, original=None):
 
     name = _safe_name(result.get("title"))
     try:
-        from pdf_builder import build_pdf_bytes
-        pdf = build_pdf_bytes(result)
+        # نفس الورقة اللي على الموقع: ministry_pdf. قبل كده كان بيبعت
+        # pdf_builder، فالطالب اللي بياخد بحثه على تيليجرام بياخد ورقة
+        # تانية غير اللي في الموقع (من غير ترويسة الوزارة ولا شريط الطالب
+        # ولا أرقام صفحات في الفهرس).
+        try:
+            from ministry_pdf import build_ministry_pdf_bytes
+            pdf = build_ministry_pdf_bytes(result)
+        except Exception:
+            from pdf_builder import build_pdf_bytes
+            pdf = build_pdf_bytes(result)
         send_document(name + ".pdf", pdf, "PDF")
     except Exception as e:
         send_message("تعذر بناء الـPDF: " + str(e)[:150])
