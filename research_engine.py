@@ -777,7 +777,9 @@ class ResearchEngine:
         if check["mode"] == "checked":
             # المراجع غير المتحققة بتتشال من القايمة بدل ما تتسلم بعلامة «محتاج
             # مراجعة». مفيش بدائل من الموديل: التكميل من قواعد بيانات حقيقية بس.
-            master["references"] = dedupe(check["verified"])
+            # اللي مش قادرين نتحقق منه بسبب الشبكة بيفضل في الورقة (مش
+            # بيتشال)، ومعلّم إنه محتاج مراجعة.
+            master["references"] = dedupe(check.get("kept") or check["verified"])
             if check.get("topped_up"):
                 warnings.append(
                     f"اتضاف {len(check['topped_up'])} مرجع من قواعد بيانات حقيقية "
@@ -796,6 +798,10 @@ class ResearchEngine:
         if apa:
             warnings.append(f"{len(apa)} مرجع مش مكتوب بصيغة APA 7 بشكل كامل.")
         _verified_set = set(check["verified"])
+        if check.get("could_not_check"):
+            warnings.append(
+                f"تعذر التحقق من {len(check['could_not_check'])} مرجع (مشكلة شبكة عند "
+                "الناشر) — المراجع دي اتسابت في الورقة ومعلّمة «محتاج مراجعة».")
         master["reference_flags"] = [
             ("verified" if ref in _verified_set else "needs_check")
             for ref in master["references"]
