@@ -179,6 +179,23 @@ def _angles_for_subject(subject):
     return _ANGLES["humanities"]
 
 
+# احتياطي فقط: لو نداء الأسئلة الفرعية وقع، التوليد بيكمل بالقايمة دي.
+_ANGLES_FALLBACK = [
+    "الجذور التاريخية: كيف تطور الموضوع عبر العصور حتى اليوم؟",
+    "السياسة والدبلوماسية: ما الأدوات السياسية لمصر في هذا الملف؟",
+    "الاقتصاد والموارد: ما الأبعاد الاقتصادية والأثر المالي للموضوع؟",
+    "الإعلام والرأي العام: كيف يعرض الإعلام الموضوع وكيف يتفاعل معه الرأي العام؟",
+    "القانون والمؤسسات: ما الأطر القانونية والمؤسسية الحاكمة؟",
+    "السيناريوهات المستقبلية: ما التحديات القادمة والخيارات المتاحة؟",
+]
+
+_SUBQ_PROMPT = """أنت مصمم مشروعات بحثية مدرسية. المشروع: «{title}» — المادة: {subject} — اللغة: {lang}.
+المطلوب: {n} أسئلة فرعية مختلفة، سؤال واحد لكل طالب في الفريق.
+كل سؤال زاوية مختلفة على نفس العنوان (مش إعادة صياغة له)، ومناسب للمادة دي، ويقدر الطالب يكتب منه بحث كامل.
+ممنوع الأسئلة العامة زي «ما أهمية الموضوع؟» أو «ما تعريف الموضوع؟»، وممنوع أي زاوية مش من صميم المادة.
+أرجع JSON فقط: {{"questions":["سؤال 1","سؤال 2"]}}"""
+
+
 class ResearchEngine:
     def __init__(self):
         from ai_providers import AIChain
@@ -298,6 +315,26 @@ class ResearchEngine:
         master["status"] = "success"
         return master
 
+    def _derive_sub_questions(self, title, subject, lang, team):
+        """أسئلة فرعية من عنوان البحث، واحد لكل طالب.
+
+        فشل النداء بيرجّع [] عشان التوليد يكمل بالقايمة الثابتة بدل ما يقف.
+        """
+        try:
+            out = self._call(_SUBQ_PROMPT.format(
+                title=title, subject=subject, lang=lang, n=len(team)), 900, ["questions"])
+        except Exception:
+            return []
+        raw = out.get("questions") if isinstance(out, dict) else None
+        questions, seen = [], set()
+        for item in raw or []:
+            q = " ".join(str(item or "").split())[:200]
+            key = q.rstrip("؟?.")
+            if q and key not in seen:
+                seen.add(key)
+                questions.append(q)
+        return questions
+
     def _generate_project(self, data, progress_cb, checkpoint_cb, state):
         def emit(step, total, msg):
             if progress_cb:
@@ -360,14 +397,10 @@ class ResearchEngine:
                     return True
                 return False
             qs = [q for q in _raw_qs if not _is_generic_sub(q, title)]
-            _ANGLES_FALLBACK = [
-                "الجذور التاريخية: كيف تطور الموضوع عبر العصور حتى اليوم؟",
-                "السياسة والدبلوماسية: ما الأدوات السياسية لمصر في هذا الملف؟",
-                "الاقتصاد والموارد: ما الأبعاد الاقتصادية والأثر المالي للموضوع؟",
-                "الإعلام والرأي العام: كيف يعرض الإعلام الموضوع وكيف يتفاعل معه الرأي العام؟",
-                "القانون والمؤسسات: ما الأطر القانونية والمؤسسية الحاكمة؟",
-                "السيناريوهات المستقبلية: ما التحديات القادمة والخيارات المتاحة؟",
-            ]
+            if not qs:
+                # مفيش أسئلة فرعية من الفورم: بنسأل الموديل يجيبها من العنوان،
+                # والقايمة الثابتة بقت احتياطي بس لو النداء وقع.
+                qs = self._derive_sub_questions(title, subject, lang, team)
             while len(qs) < len(team):
                 qs.append(_ANGLES_FALLBACK[len(qs) % len(_ANGLES_FALLBACK)])
             qs = qs[:len(team)]
