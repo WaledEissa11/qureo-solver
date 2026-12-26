@@ -432,6 +432,16 @@ def task_docx(task_id):
     except Exception:
         return jsonify({"error": "Invalid task data"}), 400
 
+    template = (request.args.get("template") or "ministry").strip().lower()
+    # بوابة التسليم: الـWord برضه ورقة بتوصل للطالب، فبيتفحص بنفس الـPDF.
+    try:
+        _paper = _pdf_bytes_for(result, template,
+                                _pdf_cache_file(task_id, template))
+    except Exception:
+        return server_error("PDF build failed")
+    _blocked = _gate_or_503(_paper, result, task_id)
+    if _blocked is not None:
+        return _blocked
     from docx_builder import build_docx_bytes
     data = build_docx_bytes(result)
     from flask import Response
@@ -455,6 +465,56 @@ def _pdf_cache_file(task_id, template):
     return tm.pdf_cache_path(task_id, template)
 
 
+GATE_BLOCKED_MESSAGE = "الملف لسه بيتجهز، جرّب تاني بعد شوية."
+
+
+def _gate_pdf_or_block(pdf_bytes, result, task_id):
+    """بوابة التسليم: الورقة متخرجش للطالب غير وهي عدّاة.
+
+    أي عطل في البوابة نفسها = منع، مش تعدية. الفشل بيروح للأدمن بس.
+    """
+    try:
+        import delivery_gate as _gate
+
+        def _notify(msg):
+            try:
+                import order_bot
+                order_bot._notify_owner(msg)
+            except Exception:
+                pass
+
+        return _gate.gate_or_block(pdf_bytes, result, task_id, notify=_notify)
+    except Exception:
+        return False, [{"check": "gate_crash", "page": 0, "detail": "بوابة التسليم وقعت"}]
+
+
+def _pdf_bytes_for(result, template="ministry", cache=None):
+    """الـPDF اللي البوابة بتقراه — من الكاش لو موجود، وإلا بنبنيه."""
+    if cache:
+        try:
+            if os.path.exists(cache) and os.path.getsize(cache) > 800:
+                with open(cache, "rb") as f:
+                    return f.read()
+        except Exception:
+            pass
+    if template == "ministry":
+        try:
+            from ministry_pdf import build_ministry_pdf_bytes
+            return build_ministry_pdf_bytes(result)
+        except Exception:
+            pass
+    from pdf_builder import build_pdf_bytes
+    return build_pdf_bytes(result)
+
+
+def _gate_or_503(pdf_bytes, result, paper_id):
+    """رد 503 لو الورقة اتوقفت، وNone لو عدّت. كل مسار بيسلّم ورقة بيعدي من هنا."""
+    _ok, _fails = _gate_pdf_or_block(pdf_bytes, result, paper_id)
+    if not _ok:
+        return jsonify({"error": GATE_BLOCKED_MESSAGE}), 503
+    return None
+
+
 @app.route("/api/tasks/<task_id>/pdf", methods=["GET"])
 def task_pdf(task_id):
     task = tm.get_task(task_id)
@@ -476,6 +536,9 @@ def task_pdf(task_id):
             if os.path.exists(cache) and os.path.getsize(cache) > 800:
                 with open(cache, "rb") as f:
                     data = f.read()
+                _ok, _fails = _gate_pdf_or_block(data, result, task_id)
+                if not _ok:
+                    return jsonify({"error": GATE_BLOCKED_MESSAGE}), 503
                 from flask import Response
                 return Response(
                     data, mimetype="application/pdf",
@@ -502,6 +565,9 @@ def task_pdf(task_id):
                 f.write(data)
         except Exception:
             pass
+    _ok, _fails = _gate_pdf_or_block(data, result, task_id)
+    if not _ok:
+        return jsonify({"error": GATE_BLOCKED_MESSAGE}), 503
     from flask import Response
     return Response(
         data,
@@ -613,16 +679,11 @@ def library_variant_pdf(project_id, variant):
     try:
         result = _j.loads(f.read_text(encoding="utf-8"))
         template = (request.args.get("template") or "ministry").strip().lower()
-        if template == "ministry":
-            try:
-                from ministry_pdf import build_ministry_pdf_bytes
-                data = build_ministry_pdf_bytes(result)
-            except Exception:
-                from pdf_builder import build_pdf_bytes
-                data = build_pdf_bytes(result)
-        else:
-            from pdf_builder import build_pdf_bytes
-            data = build_pdf_bytes(result)
+        data = _pdf_bytes_for(result, template)
+        _blocked = _gate_or_503(data, result, "library:%s:v%d" % (
+            _safe_id(project_id) or "project", variant))
+        if _blocked is not None:
+            return _blocked
         return _R(data, mimetype="application/pdf",
                   headers={"Content-Disposition":
                            f'attachment; filename="library_{_safe_id(project_id) or "project"}_v{variant}.pdf"'})
@@ -647,6 +708,12 @@ def library_variant_docx(project_id, variant):
         return jsonify({"error": "Variant not found"}), 404
     try:
         result = _j.loads(f.read_text(encoding="utf-8"))
+        template = (request.args.get("template") or "ministry").strip().lower()
+        _paper = _pdf_bytes_for(result, template)
+        _blocked = _gate_or_503(_paper, result, "library:%s:v%d" % (
+            _safe_id(project_id) or "project", variant))
+        if _blocked is not None:
+            return _blocked
         from docx_builder import build_docx_bytes
         data = build_docx_bytes(result)
         return _R(data,

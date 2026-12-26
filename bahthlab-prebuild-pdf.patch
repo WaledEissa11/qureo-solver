@@ -1,0 +1,77 @@
+--- a/task_manager.py
++++ b/task_manager.py
+@@ -46,6 +46,41 @@
+     return datetime.now(timezone.utc).isoformat()
+ 
+ 
++def pdf_cache_path(task_id, template="ministry"):
++    """مسار نسخة PDF محفوظة لمهمة معيّنة."""
++    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_cache")
++    try:
++        os.makedirs(d, exist_ok=True)
++    except Exception:
++        return None
++    safe = "".join(c for c in str(task_id) if c.isalnum() or c in "-_")[:60]
++    return os.path.join(d, safe + "_" + str(template)[:20] + ".pdf")
++
++
++def prebuild_pdf(task_id, result, delay=3.0):
++    """يبني الـPDF في الخلفية أول ما البحث يخلص.
++
++    التوليد بيبني المستند مرتين، فبدل ما الطالب يستنى وقت التحميل، بنعمله
++    هنا مرة واحدة والملف يبقى جاهز لما يدوس.
++    """
++    try:
++        if delay:
++            time.sleep(delay)
++        path = pdf_cache_path(task_id)
++        if not path or os.path.exists(path):
++            return
++        from ministry_pdf import build_ministry_pdf_bytes
++        data = build_ministry_pdf_bytes(result)
++        if not data or len(data) < 800:
++            return
++        tmp = path + ".tmp"
++        with open(tmp, "wb") as f:
++            f.write(data)
++        os.replace(tmp, path)
++    except Exception:
++        pass
++
++
+ def create_task(initial_data=None, created_by=""):
+     task_id = uuid.uuid4().hex[:12]
+     ts = now()
+@@ -236,6 +271,13 @@
+                 tg_bot.notify(_ttl, _by)
+         except Exception:
+             pass
++        # بناء الـPDF في الخلفية عشان يبقى جاهز لما يدوس تحميل
++        if task_data.get("task_type") == "research":
++            try:
++                threading.Thread(target=prebuild_pdf, args=(task_id, result),
++                                 daemon=True).start()
++            except Exception:
++                pass
+     except Exception as exc:
+         try:
+             if stop_event.is_set():
+--- a/app.py
++++ b/app.py
+@@ -439,14 +439,8 @@
+ def _pdf_cache_file(task_id, template):
+     """مسار نسخة PDF محفوظة — التوليد بيبني المستند مرتين (مرة لأرقام
+     الصفحات ومرة للطباعة)، وده بياخد وقت على الموبايل. بنحفظ الناتج
+-    أول مرة وبعدها بنقدّمه على طول."""
+-    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_cache")
+-    try:
+-        os.makedirs(d, exist_ok=True)
+-    except Exception:
+-        return None
+-    safe = "".join(c for c in str(task_id) if c.isalnum() or c in "-_")[:60]
+-    return os.path.join(d, safe + "_" + str(template)[:20] + ".pdf")
++    أول مرة (وفي الخلفية أول ما البحث يخلص) ونقدّمه على طول بعدها."""
++    return tm.pdf_cache_path(task_id, template)
+ 
+ 
+ @app.route("/api/tasks/<task_id>/pdf", methods=["GET"])

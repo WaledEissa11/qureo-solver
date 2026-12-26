@@ -1,0 +1,366 @@
+diff --git a/app.py b/app.py
+index 090f968..7458d39 100644
+--- a/app.py
++++ b/app.py
+@@ -244,6 +244,7 @@ def create_code_task():
+             "instructions": instructions,
+             "current_code": current_code,
+             "language_hint": str(data.get("language_hint", "auto"))[:20],
++            "created_by": str(data.get("by") or "").strip()[:40],
+         })
+         return jsonify({"success": True, "task_id": task_id, "message": "AI task started"}), 201
+     except Exception:
+@@ -274,6 +275,8 @@ def create_research_task():
+         "theme_color": data.get("theme_color", "أخضر زيتي / ذهبي"),
+         # أرقام الطالب الحقيقية للتطبيق العملي — لو موجودة، التحليل بيتكتب حوالينها
+         "practical_data": str(data.get("practical_data") or "").strip()[:2000],
++        # اسم اللي بيعمل البحث — بيتعرض في السجل بدل اسم اللي فاتح الصفحة
++        "created_by": str(data.get("by") or "").strip()[:40],
+     }
+     try:
+         task_items = []
+@@ -303,7 +306,7 @@ def list_tasks():
+     # (ونص البحث كله جواه) لـ50 صف عشان يطلّع سطر عنوان واحد.
+     with get_db() as db:
+         rows = db.execute(
+-            "SELECT id, status, progress, created_at, updated_at, finished_at, error, kind, title "
++            "SELECT id, status, progress, created_at, updated_at, finished_at, error, kind, title, created_by "
+             "FROM tasks ORDER BY created_at DESC LIMIT 50"
+         ).fetchall()
+     tasks = []
+@@ -316,7 +319,9 @@ def list_tasks():
+ 
+ @app.route("/api/tasks/<task_id>", methods=["GET"])
+ def task_detail(task_id):
+-    task = tm.get_task(task_id)
++    # لو المهمة ماتت مع إغلاق التطبيق، بنحوّلها interrupted هنا عشان
++    # الشاشة تعرض زرار الاستئناف بدل ما تفضل واقفة على نفس النسبة.
++    task = tm.reconcile_task(tm.get_task(task_id))
+     if not task: return jsonify({"error": "Task not found"}), 404
+     return jsonify({"task": task, "logs": tm.get_task_logs(task_id, limit=LOG_TAIL)})
+ 
+diff --git a/database.py b/database.py
+index 37951a3..b629a2d 100644
+--- a/database.py
++++ b/database.py
+@@ -92,6 +92,9 @@ def init_db():
+             ("finished_at", "TEXT"),
+             ("kind", "TEXT"),
+             ("title", "TEXT"),
++            # مين عمل البحث فعلاً. قبل كده الواجهة كانت بتعرض اسم اللي فاتح
++            # الصفحة دلوقتي، فكل المهام كانت بتظهر باسم واحد.
++            ("created_by", "TEXT"),
+         ]:
+             _ensure_column(db, "tasks", col, d)
+         db.execute("CREATE INDEX IF NOT EXISTS idx_task_logs_task ON task_logs(task_id)")
+diff --git a/research_engine.py b/research_engine.py
+index 50d9577..eb75880 100644
+--- a/research_engine.py
++++ b/research_engine.py
+@@ -558,6 +558,25 @@ class ResearchEngine:
+                 emit(cur, total_steps, "التوسيع ماضافش كلمات جديدة — وقفت محاولات التوسيع.")
+                 break
+ 
++        # التطبيق مش بيعمل تجربة حقيقية، فأي رقم أو نسبة في «التطبيق العملي»
++        # بتطلع مُختلقة. بنشيل الجمل دي بدل ما تتسلم للطالب كأنها نتائج.
++        try:
++            from content_guard import (find_fabricated_claims as _fab,
++                                       strip_fabricated_sentences as _strip)
++            _prac = str(master.get("practical_application") or "")
++            if _fab(_prac):
++                _clean, _removed = _strip(_prac)
++                if _clean:
++                    master["practical_application"] = _clean
++                    warnings.append(
++                        f"اتشالت {_removed} جملة من «التطبيق العملي» لأنها كانت "
++                        "بتدّعي نتائج وأرقام مش من تجربة حقيقية.")
++                else:
++                    warnings.append(
++                        "«التطبيق العملي» كان كله أرقام ونسب مش حقيقية — راجعه قبل التسليم.")
++        except Exception:
++            pass
++
+         _shared_now = (self._words(master.get("introduction"))
+                        + self._words(master.get("conclusion"))
+                        + self._words(master.get("practical_application")))
+diff --git a/static/js/app.js b/static/js/app.js
+index 729f7b6..a6aa970 100644
+--- a/static/js/app.js
++++ b/static/js/app.js
+@@ -4,7 +4,7 @@
+ const $=id=>document.getElementById(id);
+ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const SM={created:['b-mute','جديد'],running:['b-run','قيد التنفيذ'],stopping:['b-warn','جاري الإيقاف'],stopped:['b-warn','متوقف'],completed:['b-done','مكتمل'],failed:['b-fail','فشل'],interrupted:['b-warn','منقطع']};
+-let BYNAME=String(window.__BY||'').trim();window.__setBY=function(n){BYNAME=String(n||'').trim();window.__BY=BYNAME;};const badge=s=>{const m=SM[s]||['b-mute',s||'—'];return '<span class="badge '+m[0]+'">'+m[1]+'</span>'+(BYNAME?' <span style="font-size:10px;color:#94a3b8;font-weight:600">by: '+BYNAME+'</span>':'');};
++let BYNAME=String(window.__BY||'').trim();window.__setBY=function(n){BYNAME=String(n||'').trim();window.__BY=BYNAME;};const badge=(s,by)=>{const m=SM[s]||['b-mute',s||'—'];const who=String(by||'').trim();return '<span class="badge '+m[0]+'">'+m[1]+'</span>'+(who?' <span style="font-size:10px;color:#94a3b8;font-weight:600">by: '+esc(who)+'</span>':'');};
+ const isActive=s=>['created','running','stopping','interrupted'].includes(s);
+ const relTime=iso=>{if(!iso)return '';const d=new Date(iso),df=Math.floor((Date.now()-d)/1000);if(df<60)return 'الآن';if(df<3600)return 'منذ '+Math.floor(df/60)+' د';if(df<86400)return 'منذ '+Math.floor(df/3600)+' س';return 'منذ '+Math.floor(df/86400)+' ي';};
+ function toast(msg,type='info',ms=3500){const box=$('toasts');if(!box)return;const el=document.createElement('div');el.className='toast '+type;el.textContent=msg;box.appendChild(el);setTimeout(()=>{el.style.opacity='0';setTimeout(()=>el.remove(),300);},ms);}
+@@ -25,11 +25,12 @@ function hideError(){const b=$('rErrBox');if(b)b.classList.add('hidden');}
+ function retryResearch(){hideError();pollErrors=0;startResearch();}
+ function validateForm(){const title=$('rTitle').value.trim();if(!title)return{msg:'اكتب عنوان البحث',focus:'rTitle'};if(title.length>300)return{msg:'عنوان البحث طويل جدًا — الحد 300 حرف',focus:'rTitle'};const names=$('rTeam').value.split(/[,\n،;]+/).map(s=>s.trim()).filter(Boolean);if(names.length<2)return{msg:'أدخل اسمين على الأقل',focus:'rTeam'};if(names.length>6)return{msg:'الحد الأقصى 6 أسماء',focus:'rTeam'};for(const n of names){if(n.length>60)return{msg:'اسم طويل جدًا — الحد 60 حرف للاسم الواحد',focus:'rTeam'};if(!/\p{L}/u.test(n))return{msg:'اسم غير صالح: «'+n+'» — لازم يحتوي على حروف',focus:'rTeam'};}const seen={};for(const n of names){const k=n.replace(/\s+/g,' ').toLowerCase();seen[k]=(seen[k]||0)+1;}for(const n of names){if(seen[n.replace(/\s+/g,' ').toLowerCase()]>1)return{msg:'في اسم متكرر في الفريق: «'+n+'»',focus:'rTeam'};}if($('rSub').value.length>2000)return{msg:'الأسئلة الفرعية طويلة جدًا — الحد 2000 حرف',focus:'rSub'};return null;}
+ function setGenBusy(b){const btn=$('genBtn');btn.disabled=!!b;btn.innerHTML=b?'<span class="spinner"></span> جاري التوليد...':'⚡ توليد المشروع الآن';}
+-function updateResearchUI(task,logs){const pct=Math.max(0,Math.min(100,Number(task.progress||0)));$('rBar').style.width=pct+'%';$('rPct').textContent=pct+'%';const m=SM[task.status]||['b-mute',task.status];$('rStatusBadge').className='badge '+m[0];$('rStatusBadge').textContent=m[1];const last=logs.length?logs[logs.length-1].message:'';$('rStep').textContent=last||'...';const box=$('rLogs');box.innerHTML=logs.slice(-60).map(l=>{const t=l.created_at?new Date(l.created_at).toLocaleTimeString('en-GB',{hour12:false}):'';return '<div class="logline"><span style="color:#64748b">['+t+']</span> '+esc(l.message)+'</div>';}).join('')||'<div class="logline text-gray-600">&gt; ...</div>';box.scrollTop=box.scrollHeight;$('rStopBtn').classList.toggle('hidden',!isActive(task.status));}
++function updateResearchUI(task,logs){const pct=Math.max(0,Math.min(100,Number(task.progress||0)));$('rBar').style.width=pct+'%';$('rPct').textContent=pct+'%';const m=SM[task.status]||['b-mute',task.status];$('rStatusBadge').className='badge '+m[0];$('rStatusBadge').textContent=m[1];const last=logs.length?logs[logs.length-1].message:'';$('rStep').textContent=last||'...';const box=$('rLogs');box.innerHTML=logs.slice(-60).map(l=>{const t=l.created_at?new Date(l.created_at).toLocaleTimeString('en-GB',{hour12:false}):'';return '<div class="logline"><span style="color:#64748b">['+t+']</span> '+esc(l.message)+'</div>';}).join('')||'<div class="logline text-gray-600">&gt; ...</div>';box.scrollTop=box.scrollHeight;$('rStopBtn').classList.toggle('hidden',!isActive(task.status));const _canRes=!!activeId&&(task.status==='interrupted'||task.status==='stopped');if($('rResumeBtn'))$('rResumeBtn').classList.toggle('hidden',!_canRes);if(_canRes&&task.error&&$('rStep'))$('rStep').textContent=task.error;}
+ function startPollResearch(id){activeId=id;if(pollIv)clearInterval(pollIv);pollIv=setInterval(async()=>{if(!pollIv)return;try{const r=await fetch('/api/tasks/'+id);if(r.status===404){clearInterval(pollIv);pollIv=null;setGenBusy(false);toast('المهمة غير موجودة','err');return;}const d=await r.json();if(!pollIv)return;const task=d.task,logs=d.logs||[];pollErrors=0;updateResearchUI(task,logs);if(task.status==='completed'){clearInterval(pollIv);pollIv=null;setGenBusy(false);activeId=null;try{const res=JSON.parse(task.checkpoint_data).result;activeId=id;renderResearch(res);}catch(e){toast('تعذر قراءة الناتج','err');}try{localStorage.removeItem('active_task');}catch(e){}toast('تم توليد المشروع بنجاح ✓','ok');}else if(task.status==='failed'){clearInterval(pollIv);pollIv=null;setGenBusy(false);activeId=null;showError('فشل التوليد: '+(task.error||'خطأ'));toast('فشل التوليد: '+(task.error||'خطأ'),'err',5000);}else if(task.status==='stopped'||task.status==='interrupted'){let waiting=false;try{const cp=JSON.parse(task.checkpoint_data||'{}');waiting=(task.status==='interrupted')&&!!cp.retry_at;}catch(e){waiting=false;}if(waiting){if($('rStep'))$('rStep').textContent='الحصة المجانية خلصت — البحث محفوظ وهيكمّل لوحده…';}else{clearInterval(pollIv);pollIv=null;setGenBusy(false);activeId=id;if(task.status==='interrupted'&&$('rStep')){$('rStep').innerHTML='المهمة متوقفة. <button onclick=\'resumeTaskMain("'+id+'") \' style="background:#16a34a;color:#fff;padding:4px 12px;border-radius:8px;border:0;cursor:pointer;font-weight:700;margin-right:6px">▶ استئناف</button>';toast('المهمة متوقفة — اضغط استئناف للمتابعة','info',4000);}else{toast('تم إيقاف المهمة','info');if($('rStep'))$('rStep').textContent='تم إيقاف المهمة.';}}}}catch(e){pollErrors++;if(pollErrors>=2)$('rStep').textContent='انقطع الاتصال بالسيرفر — بحاول تلقائيًا…';}},1500);}
+ async function startResearch(){const bad=validateForm();if(bad){toast(bad.msg,'err');if(bad.focus&&$(bad.focus))$(bad.focus).focus();return;}const title=$('rTitle').value.trim();const teamRaw=$('rTeam').value.trim();const names=teamRaw.split(/[,\n،;]+/).map(s=>s.trim()).filter(Boolean);
+-if((names.length<4||names.length>5)&&!confirm('المواصفات المعلنة للوزارة بتقول الفريق من 4 إلى 5 طلاب.\nانت اخترت '+names.length+' طالب.\nتحب تكمل زي ما هو؟')){return;}hideError();pollErrors=0;saveDraft();setGenBusy(true);$('rWrap').classList.add('hidden');$('rLogs').innerHTML='<div class="logline text-gray-600">&gt; إرسال البيانات...</div>';$('rBar').style.width='0%';$('rPct').textContent='0%';$('rStatusBadge').className='badge b-run';$('rStatusBadge').textContent='قيد التنفيذ';$('rStopBtn').classList.remove('hidden');try{const r=await fetch('/api/research',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,sub_questions:$('rSub').value.trim(),subject:$('rSubject').value,output_language:lang,team:teamRaw,mode,practical_data:($('rPractical')?$('rPractical').value.trim():'')})});const d=await r.json();if(!d.success){setGenBusy(false);toast(d.error||'تعذر بدء المهمة','err');return;}localStorage.setItem('active_task',JSON.stringify({id:d.task_id,ts:Date.now()}));startPollResearch(d.task_id);}catch(e){setGenBusy(false);toast('تعذر الاتصال بالسيرفر','err');}}
++if((names.length<4||names.length>5)&&!confirm('المواصفات المعلنة للوزارة بتقول الفريق من 4 إلى 5 طلاب.\nانت اخترت '+names.length+' طالب.\nتحب تكمل زي ما هو؟')){return;}hideError();pollErrors=0;saveDraft();setGenBusy(true);$('rWrap').classList.add('hidden');$('rLogs').innerHTML='<div class="logline text-gray-600">&gt; إرسال البيانات...</div>';$('rBar').style.width='0%';$('rPct').textContent='0%';$('rStatusBadge').className='badge b-run';$('rStatusBadge').textContent='قيد التنفيذ';$('rStopBtn').classList.remove('hidden');try{const r=await fetch('/api/research',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title,sub_questions:$('rSub').value.trim(),subject:$('rSubject').value,output_language:lang,team:teamRaw,mode,practical_data:($('rPractical')?$('rPractical').value.trim():''),by:(window.__BY||'')})});const d=await r.json();if(!d.success){setGenBusy(false);toast(d.error||'تعذر بدء المهمة','err');return;}localStorage.setItem('active_task',JSON.stringify({id:d.task_id,ts:Date.now()}));startPollResearch(d.task_id);}catch(e){setGenBusy(false);toast('تعذر الاتصال بالسيرفر','err');}}
+ async function resumeTaskMain(id){try{const r=await fetch('/api/tasks/'+id+'/resume',{method:'POST'});const d=await r.json().catch(()=>({}));if(!r.ok){toast(d.message||'تعذر الاستئناف','err',4000);return;}toast('تم استئناف المهمة','ok',2000);setGenBusy(true);startPollResearch(id);}catch(e){toast('تعذر الاستئناف','err');}}
++async function resumeResearch(){if(!activeId)return;await resumeTaskMain(activeId);}
+ async function resumeTask(id){try{const r=await fetch('/api/tasks/'+id+'/resume',{method:'POST'});const d=await r.json().catch(()=>({}));if(!r.ok){toast(d.message||'تعذر الاستئناف','err',4000);return;}toast('تم استئناف المهمة','ok',2000);if(typeof loadHistory==='function')loadHistory();viewTask(id);}catch(e){toast('تعذر الاستئناف','err');}}
+ async function stopResearch(){if(!activeId)return;try{await fetch('/api/tasks/'+activeId+'/stop',{method:'POST'});toast('تم إرسال طلب الإيقاف','info',2000);}catch(e){toast('تعذر الإيقاف','err');}}
+ function renderPaper(d){const pages=[];const cover=d.cover||{};const team=(cover.team||[]).map(x=>'<div>• '+esc(x)+'</div>').join('');
+@@ -68,9 +69,9 @@ function downloadWordSmart(){ dlDocx(); }
+ 
+ async function dlPPT(){if(!rData)return toast('لا يوجد مشروع','err');try{const p=new PptxGenJS();p.rtlMode=true;const cover=p.addSlide();cover.background={color:'0F5257'};cover.addText(rData.title||'مشروع بحث',{x:0.5,y:1.7,w:9,h:1.3,fontSize:28,bold:true,color:'FFFFFF',align:'center'});cover.addText('المادة: '+(rData.subject||'')+' — الصف الثاني الثانوي',{x:0.5,y:3.2,w:9,h:0.8,fontSize:17,color:'E2E8F0',align:'center'});let slides=rData.slides||[];if(!slides.length){slides=[{slide_title:'أقسام المشروع',bullets:(rData.individual_research||[]).map(s=>s.heading||s.question||'').filter(Boolean).slice(0,6)}];if(rData.conclusion)slides.push({slide_title:'الخلاصة والنتائج',bullets:[String(rData.conclusion).slice(0,300)]});}slides.forEach(s=>{const sl=p.addSlide();sl.addText(s.slide_title||'',{x:0.5,y:0.35,w:9,h:0.8,fontSize:23,bold:true,color:'0F5257',align:'right'});sl.addText((s.bullets||[]).slice(0,7).map(b=>({text:String(b),options:{bullet:true,fontSize:16,color:'1F2937'}})),{x:0.7,y:1.3,w:8.6,h:4.3,align:'right',valign:'top'});});await p.writeFile({fileName:'عرض_تقديمي_'+((rData.subject||'بحث').replace(/\s+/g,'_'))+'.pptx'});}catch(e){toast('تعذر إنشاء PowerPoint','err');}}
+ async function loadHistory(){try{const r=await fetch('/api/tasks');const d=await r.json();hTasks=d.tasks||[];renderHistory();}catch(e){$('hList').innerHTML='<p class="text-red-300 text-sm text-center py-8">تعذر تحميل السجل</p>';}}
+-function renderHistory(){const arr=hTasks;if(!arr.length){$('hList').innerHTML='<div class="glass rounded-2xl p-8 text-center text-gray-500 text-sm">لا توجد مهام</div>';return;}$('hList').innerHTML=arr.map(t=>'<div onclick="viewTask(\''+t.id+'\')" class="glass rounded-2xl p-4 cursor-pointer border border-white/5 hover:border-purple-500/40 transition"><div class="flex justify-between items-center mb-1.5"><div class="flex items-center gap-2">'+badge(t.status)+'<span class="font-code text-[10.5px] text-gray-500">'+esc(t.id)+'</span></div><span class="text-[11px] text-gray-500">'+relTime(t.created_at)+'</span></div><div class="text-[13.5px] font-bold text-gray-100 truncate">'+(t.kind==='research'?'📄':'💻')+' '+esc(t.title||'مهمة')+'</div></div>').join('');}
++function renderHistory(){const arr=hTasks;if(!arr.length){$('hList').innerHTML='<div class="glass rounded-2xl p-8 text-center text-gray-500 text-sm">لا توجد مهام</div>';return;}$('hList').innerHTML=arr.map(t=>'<div onclick="viewTask(\''+t.id+'\')" class="glass rounded-2xl p-4 cursor-pointer border border-white/5 hover:border-purple-500/40 transition"><div class="flex justify-between items-center mb-1.5"><div class="flex items-center gap-2">'+badge(t.status,t.created_by)+'<span class="font-code text-[10.5px] text-gray-500">'+esc(t.id)+'</span></div><span class="text-[11px] text-gray-500">'+relTime(t.created_at)+'</span></div><div class="text-[13.5px] font-bold text-gray-100 truncate">'+(t.kind==='research'?'📄':'💻')+' '+esc(t.title||'مهمة')+'</div></div>').join('');}
+ function closeDetail(){$('hDetail').classList.add('hidden');if(pollIv){clearInterval(pollIv);pollIv=null;}}
+-async function viewTask(id){try{const r=await fetch('/api/tasks/'+id);const d=await r.json();const task=d.task,logs=d.logs||[];if(!task)return toast('المهمة غير موجودة','err');$('hDetail').classList.remove('hidden');$('hId').textContent=id;$('hBadge').innerHTML=badge(task.status);$('hLogs').innerHTML=logs.map(l=>'<div class="logline">'+esc(l.message)+'</div>').join('')||'<span class="text-gray-600 text-xs">لا توجد سجلات</span>';const body=$('hBody'),acts=$('hActs');body.innerHTML='';acts.innerHTML='';if(pollIv){clearInterval(pollIv);pollIv=null;}if(task.status==='completed'&&task.checkpoint_data){let result=null;try{result=JSON.parse(task.checkpoint_data).result;}catch(e){}if(result&&result.individual_research){rData=result;activeId=id;body.innerHTML='<div class="bg-white/5 rounded-2xl p-3"><div id="hPaper">'+renderPaper(result)+'</div></div>';acts.innerHTML='<button onclick="dlPDFFromTask(\''+id+'\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-red-300">PDF</button><button onclick="dlDocxFromTask(\''+id+'\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-blue-300">Word (docx)</button><button onclick="dlPPT()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-orange-300">PowerPoint</button>';}else if(result){body.innerHTML='<div class="bg-black/55 p-4 rounded-2xl border border-green-500/30"><div class="text-green-400 font-bold mb-2">'+esc(result.language||'')+' ('+esc(result.confidence||0)+'%)</div><pre dir="ltr" class="text-left bg-black p-3 rounded text-cyan-300 overflow-auto">'+esc(result.proposed_solution||'')+'</pre><p class="text-sm text-gray-300 mt-2">'+esc(result.explanation||'')+'</p></div>';}}else if(isActive(task.status)){body.innerHTML='<p class="text-blue-300 text-sm text-center py-4">⏳ جاري التنفيذ...</p>';pollIv=setInterval(async()=>{const pr=await fetch('/api/tasks/'+id);const pd=await pr.json();$('hLogs').innerHTML=(pd.logs||[]).map(l=>'<div class="logline">'+esc(l.message)+'</div>').join('');if(!isActive(pd.task.status)){clearInterval(pollIv);pollIv=null;viewTask(id);}},1500);}else{body.innerHTML='<p class="text-red-300 text-sm text-center py-4">'+esc(task.error||'لم تكتمل')+'</p>';if(task.status==='interrupted'||task.status==='stopped'){acts.innerHTML='<button onclick="resumeTask(\''+id+'\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-green-300">▶ استئناف</button>';}}$('hDetail').scrollIntoView({behavior:'smooth'});}catch(e){toast('تعذر عرض المهمة','err');}}
++async function viewTask(id){try{const r=await fetch('/api/tasks/'+id);const d=await r.json();const task=d.task,logs=d.logs||[];if(!task)return toast('المهمة غير موجودة','err');$('hDetail').classList.remove('hidden');$('hId').textContent=id;$('hBadge').innerHTML=badge(task.status,task.created_by);$('hLogs').innerHTML=logs.map(l=>'<div class="logline">'+esc(l.message)+'</div>').join('')||'<span class="text-gray-600 text-xs">لا توجد سجلات</span>';const body=$('hBody'),acts=$('hActs');body.innerHTML='';acts.innerHTML='';if(pollIv){clearInterval(pollIv);pollIv=null;}if(task.status==='completed'&&task.checkpoint_data){let result=null;try{result=JSON.parse(task.checkpoint_data).result;}catch(e){}if(result&&result.individual_research){rData=result;activeId=id;body.innerHTML='<div class="bg-white/5 rounded-2xl p-3"><div id="hPaper">'+renderPaper(result)+'</div></div>';acts.innerHTML='<button onclick="dlPDFFromTask(\''+id+'\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-red-300">PDF</button><button onclick="dlDocxFromTask(\''+id+'\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-blue-300">Word (docx)</button><button onclick="dlPPT()" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-orange-300">PowerPoint</button>';}else if(result){body.innerHTML='<div class="bg-black/55 p-4 rounded-2xl border border-green-500/30"><div class="text-green-400 font-bold mb-2">'+esc(result.language||'')+' ('+esc(result.confidence||0)+'%)</div><pre dir="ltr" class="text-left bg-black p-3 rounded text-cyan-300 overflow-auto">'+esc(result.proposed_solution||'')+'</pre><p class="text-sm text-gray-300 mt-2">'+esc(result.explanation||'')+'</p></div>';}}else if(isActive(task.status)){body.innerHTML='<p class="text-blue-300 text-sm text-center py-4">⏳ جاري التنفيذ...</p>';pollIv=setInterval(async()=>{const pr=await fetch('/api/tasks/'+id);const pd=await pr.json();$('hLogs').innerHTML=(pd.logs||[]).map(l=>'<div class="logline">'+esc(l.message)+'</div>').join('');if(!isActive(pd.task.status)){clearInterval(pollIv);pollIv=null;viewTask(id);}},1500);}else{body.innerHTML='<p class="text-red-300 text-sm text-center py-4">'+esc(task.error||'لم تكتمل')+'</p>';if(task.status==='interrupted'||task.status==='stopped'){acts.innerHTML='<button onclick="resumeTask(\''+id+'\')" class="btn btn-ghost px-3 py-2 rounded-xl text-xs font-bold text-green-300">▶ استئناف</button>';}}$('hDetail').scrollIntoView({behavior:'smooth'});}catch(e){toast('تعذر عرض المهمة','err');}}
+ async function dlJSON(){if(!activeId)return toast('لا يوجد مشروع','err');try{const r=await fetch('/api/tasks/'+activeId+'/json');if(!r.ok){toast('تعذر تحميل نسخة المشروع','err');return;}const b=await r.blob();_saveBlob(b,'مشروع_بحث_'+activeId+'.json');toast('تم حفظ نسخة من المشروع ✓','ok',2000);}catch(e){toast('تعذر التحميل','err');}}
+ const DRAFT_KEY='bh_draft_v1';
+ function saveDraft(){try{localStorage.setItem(DRAFT_KEY,JSON.stringify({title:$('rTitle').value,team:$('rTeam').value,subject:$('rSubject').value,sub:$('rSub').value,practical:($('rPractical')?$('rPractical').value:''),lang:lang,mode:mode,ts:Date.now()}));}catch(e){}}
+diff --git a/task_manager.py b/task_manager.py
+index a24de30..bef2da6 100644
+--- a/task_manager.py
++++ b/task_manager.py
+@@ -46,17 +46,18 @@ def now():
+     return datetime.now(timezone.utc).isoformat()
+ 
+ 
+-def create_task(initial_data=None):
++def create_task(initial_data=None, created_by=""):
+     task_id = uuid.uuid4().hex[:12]
+     ts = now()
+     data = initial_data if initial_data else {}
+     cp = json.dumps(data, ensure_ascii=False)
+     kind, title = task_label(data)
++    who = str(created_by or data.get("created_by") or "").strip()[:40]
+     with get_db() as db:
+         db.execute(
+             "INSERT INTO tasks (id, status, progress, created_at, updated_at, error, "
+-            "checkpoint_data, kind, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+-            (task_id, "created", 0, ts, ts, None, cp, kind, title),
++            "checkpoint_data, kind, title, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
++            (task_id, "created", 0, ts, ts, None, cp, kind, title, who or None),
+         )
+     return task_id
+ 
+@@ -225,6 +226,16 @@ def _ai_worker(task_id, stop_event):
+         )
+         update_task(task_id, status="completed", progress=100)
+         add_log(task_id, "اكتملت المهمة بنجاح.")
++        # إشعار تليجرام لكل اللي عملوا /start، باسم صاحب البحث الحقيقي
++        try:
++            import tg_bot
++            _ttl = str((result or {}).get("title") or task.get("title") or "").strip()
++            _by = str(task.get("created_by")
++                      or original.get("created_by") or "").strip()
++            if _ttl:
++                tg_bot.notify(_ttl, _by)
++        except Exception:
++            pass
+     except Exception as exc:
+         try:
+             if stop_event.is_set():
+@@ -361,6 +372,30 @@ def _running_count():
+     return int(row["n"] or 0) if row else 0
+ 
+ 
++def reconcile_task(task):
++    """مهمة مكتوب عليها running ومفيش thread ليها في العملية دي = ماتت.
++
++    لما التطبيق يتقفل أو الموبايل يقتله والمهمة شغالة، الصف بيفضل running
++    للأبد: الشاشة بتفضل واقفة على 66% ومفيش زرار استئناف ومفيش رسالة خطأ.
++    هنا بنحوّلها interrupted عشان زرار الاستئناف يظهر والمحتوى المحفوظ يتحمّل.
++    """
++    if not task:
++        return task
++    if task.get("status") not in ("running", "stopping"):
++        return task
++    tid = task.get("id")
++    if not tid or tid in RUNNING_THREADS:
++        return task
++    msg = ("المهمة وقفت قبل ما تخلص (التطبيق أو الموبايل قفلها). "
++           "اللي خلص محفوظ — اضغط استئناف وهي تكمل من نفس المكان.")
++    try:
++        update_task(tid, status="interrupted", error=msg)
++        add_log(tid, msg)
++    except Exception:
++        pass
++    return get_task(tid)
++
++
+ def _launch_task(task_id):
+     with TASK_LOCK:
+         if task_id in RUNNING_THREADS:
+@@ -411,7 +446,8 @@ def _create_and_launch(task_data, label="task"):
+         if _running_count() >= MAX_CONCURRENT_TASKS:
+             raise RuntimeError(
+                 f"في {MAX_CONCURRENT_TASKS} مهام شغالة بالفعل. استنى واحدة تخلص أو قف واحدة الأول.")
+-        task_id = create_task(initial_data=task_data)
++        task_id = create_task(initial_data=task_data,
++                              created_by=task_data.get("created_by") or "")
+         try:
+             if not _launch_task(task_id):
+                 raise RuntimeError(f"Could not start {label}")
+diff --git a/templates/index.html b/templates/index.html
+index 32fa5a9..dbf5a02 100644
+--- a/templates/index.html
++++ b/templates/index.html
+@@ -112,6 +112,7 @@
+       <div class="term-head">
+         <span class="dot bg-red-500/80"></span><span class="dot bg-yellow-500/80"></span><span class="dot bg-green-500/80"></span>
+         <span class="text-[10.5px] text-gray-500 font-code mr-1">agent.log</span>
++        <button id="rResumeBtn" onclick="resumeResearch()" class="hidden ms-auto text-[11px] font-bold text-green-300 bg-green-900/40 border border-green-500/40 rounded-lg px-2.5 py-1">▶ استئناف</button>
+         <button id="rStopBtn" onclick="stopResearch()" class="hidden ms-auto text-[11px] font-bold text-red-300 bg-red-900/40 border border-red-500/40 rounded-lg px-2.5 py-1">■ إيقاف</button>
+       </div>
+       <div id="rLogs" class="p-3 overflow-y-auto font-code text-gray-300 flex-1" style="max-height:280px">
+@@ -245,7 +246,7 @@
+   <button data-tab="settings" class="bnavbtn" onclick="setTab('settings')">⚙️<span>الإعدادات</span></button>
+ </nav>
+ <script>window.__BH_TOPICS__ = {{ topics|tojson }};</script>
+-<script src="{{ url_for('static', filename='js/app.js') }}?v=110"></script>
++<script src="{{ url_for('static', filename='js/app.js') }}?v=112"></script>
+   <script src="/static/js/features.js?v=107" defer></script>
+ <script src="/static/js/compare.js?v=107" defer></script>
+ <!-- ============================================================
+diff --git a/tg_bot.py b/tg_bot.py
+index 183a150..77accee 100644
+--- a/tg_bot.py
++++ b/tg_bot.py
+@@ -1,17 +1,25 @@
+ # -*- coding: utf-8 -*-
+-"""MARWAL Telegram bot: replies to /start with a welcome message."""
++"""MARWAL Telegram bot.
++
++بيرد على /start، وبيحفظ كل شات سجّل عشان يبعتله إشعار لما بحثه يخلص.
++قبل كده كانت الإشعارات بتروح لشات واحد ثابت، فأي حد تاني يعمل /start
++ماكانش بيوصله حاجة.
++"""
+ import json
+ import os
+ import threading
+ import time
+ import urllib.request
+ 
++BASE = os.path.dirname(os.path.abspath(__file__))
++CHATS = os.path.join(BASE, "data", "tg_chats.json")
++
+ WELCOME = ("أهلاً بك في MARWAL 👑\n"
+            "سوف تصلك رسالة هنا بعد انتهاء بحثك.")
+ 
+ 
+ def _cfg():
+-    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tg_notify")
++    p = os.path.join(BASE, ".tg_notify")
+     with open(p, encoding="utf-8") as f:
+         parts = f.read().split()
+     return parts[0], parts[1]
+@@ -25,6 +33,59 @@ def _send(token, chat, text):
+     urllib.request.urlopen(req, timeout=20).read()
+ 
+ 
++def _load_chats():
++    try:
++        with open(CHATS, encoding="utf-8") as f:
++            data = json.load(f)
++        return [c for c in data if c.get("id")]
++    except Exception:
++        return []
++
++
++def _save_chats(chats):
++    try:
++        d = os.path.dirname(CHATS)
++        if d:
++            os.makedirs(d, exist_ok=True)
++        with open(CHATS, "w", encoding="utf-8") as f:
++            json.dump(chats, f, ensure_ascii=False)
++    except Exception:
++        pass
++
++
++def remember(chat, name=""):
++    """تسجيل شات عمل /start — عشان الإشعارات توصل لكل الناس مش لواحد."""
++    if not chat:
++        return
++    chats = _load_chats()
++    if any(str(c.get("id")) == str(chat) for c in chats):
++        return
++    chats.append({"id": str(chat), "name": str(name or "")[:40]})
++    _save_chats(chats)
++
++
++def notify(title, by=""):
++    """إشعار إتمام البحث لكل اللي سجّلوا. بيرجّع عدد اللي اتبعتلهم."""
++    try:
++        token, default_chat = _cfg()
++    except Exception:
++        return 0
++    text = "MARWAL ✅ " + str(title or "").strip()
++    if str(by or "").strip():
++        text += " — by " + str(by).strip()
++    targets = [str(c["id"]) for c in _load_chats()]
++    if not targets:
++        targets = [str(default_chat)]
++    sent = 0
++    for chat in dict.fromkeys(targets):
++        try:
++            _send(token, chat, text)
++            sent += 1
++        except Exception:
++            pass
++    return sent
++
++
+ def _loop():
+     try:
+         token, _ = _cfg()
+@@ -43,6 +104,7 @@ def _loop():
+                 chat = (msg.get("chat") or {}).get("id")
+                 txt = (msg.get("text") or "").strip()
+                 if chat and (txt.startswith("/start") or txt == ""):
++                    remember(chat, (msg.get("from") or {}).get("first_name") or "")
+                     try:
+                         _send(token, chat, WELCOME)
+                     except Exception:
+--- a/content_guard.py
++++ b/content_guard.py
+@@ -68,6 +68,33 @@
+ ]
+ 
+ 
++# التطبيق مش بيعمل تجربة ولا استبيان؛ أي رقم أو نسبة في «التطبيق العملي»
++# بيبقى مُختلق. الأنماط دي بتمسك الادعاءات دي.
++_FABRICATED_PATTERNS = [
++    r"\d+(?:\.\d+)?\s*%",
++    r"(?:عينة|استبيان|استبانة|استطلاع|مقابلات?)[^.،]{0,30}?\d+",
++    r"\d+\s*(?:طالب|طالبة|شاب|شابة|فرد|مبحوث|مشارك|مستجيب)",
++    r"(?:أظهرت|كشفت|أوضحت|بينت)\s+(?:النتائج|الدراسة|التحليل)[^.،]{0,40}?\d",
++]
++
++
++def find_fabricated_claims(text):
++    """أرقام ونسب بتدّعي إنها نتائج تجربة حقيقية."""
++    out = []
++    s = str(text or "")
++    for pat in _FABRICATED_PATTERNS:
++        for m in re.finditer(pat, s):
++            out.append(m.group(0)[:80])
++    return out
++
++
++def strip_fabricated_sentences(text):
++    """يشيل الجمل اللي فيها ادعاء نتائج، ويرجّع (النص النضيف، عدد المحذوف)."""
++    parts = [x for x in re.split(r"(?<=[.!؟])\s+", str(text or "")) if x.strip()]
++    kept = [x for x in parts if not find_fabricated_claims(x)]
++    return " ".join(kept).strip(), len(parts) - len(kept)
++
++
+ def check_fake_references(master):
+     """يرجّع قائمة بالمشاكل في المراجع (DOIs مكذوبة، اسم مؤلف placeholder، إلخ)."""
+     issues = []

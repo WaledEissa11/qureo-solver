@@ -1,0 +1,303 @@
+--- a/ministry_pdf.py
++++ b/ministry_pdf.py
+@@ -116,8 +116,47 @@
+ _AR_RE = re.compile(r"[\u0600-\u06FF]")
+ 
+ 
++# ── اللغة ──────────────────────────────────────────────────────────
++# لما البحث يكون إنجليزي، القالب كله بيتقلب: عناوين إنجليزي ومحاذاة شمال
++# ومن غير تشكيل عربي (اللي كان بيلخبط علامات الترقيم في النص اللاتيني).
++_EN = False
++
++
++_SUBJ_EN = {
++    "اللغة العربية": "Arabic Language",
++    "اللغة الإنجليزية": "English Language",
++    "التاريخ": "History",
++    "البرمجة / علوم الحاسب": "Computer Science",
++    "الرياضيات": "Mathematics",
++    "الفيزياء": "Physics",
++    "الكيمياء": "Chemistry",
++    "الأحياء": "Biology",
++    "العلوم المتكاملة": "Integrated Science",
++    "الاقتصاد": "Economics",
++    "المحاسبة": "Accounting",
++    "إدارة الأعمال": "Business Administration",
++    "علم النفس": "Psychology",
++    "علم الاجتماع": "Sociology",
++    "الفلسفة": "Philosophy",
++}
++
++
++def _txt(ar, en):
++    """نص القالب حسب لغة البحث."""
++    return en if _EN else ar
++
++
++def _al():
++    """محاذاة الخلية حسب لغة البحث."""
++    return "L" if _EN else "R"
++
++
+ def _ar(text):
+     """شكل النص العربي للرندر في fpdf2."""
++    if _EN:
++        # النص الإنجليزي مش محتاج تشكيل ولا bidi، ولو عدي عليه bidi
++        # بيتقلب ترتيب علامات الترقيم والأرقام.
++        return str(text)
+     if text is None:
+         return ""
+     raw = str(text)
+@@ -229,7 +268,7 @@
+             pdf.set_ar(sz)
+             pdf.set_text_color(0, 0, 0)
+         pdf.set_x(pdf.l_margin)
+-        pdf.cell(max_w, line_h, _ar(text), align="R")
++        pdf.cell(max_w, line_h, _ar(text), align=_al())
+         pdf.ln(line_h + after)
+         used += step
+     pdf.set_text_color(0, 0, 0)
+@@ -254,7 +293,7 @@
+             if pdf.get_y() + need > pdf.h - pdf.b_margin:
+                 pdf.add_page(); pdf.set_font(_fam, _sty, _sz)
+             pdf.set_x(pdf.l_margin)
+-            pdf.cell(max_w, line_h, _ar(line), align="R")
++            pdf.cell(max_w, line_h, _ar(line), align=_al())
+             pdf.ln(line_h)
+ 
+ 
+@@ -338,7 +377,7 @@
+         self.set_y(-14)
+         self.set_font("Ar", size=9)
+         self.set_text_color(120, 120, 120)
+-        self.cell(0, 6, _ar(f"صفحة {self.page_no()}"), align="C")
++        self.cell(0, 6, _ar(_txt(f"صفحة {self.page_no()}", f"Page {self.page_no()}")), align="C")
+         self.set_text_color(0, 0, 0)
+ 
+     def header(self):
+@@ -347,7 +386,8 @@
+         self.set_y(8)
+         self.set_font("Ar", size=9)
+         self.set_text_color(120, 120, 120)
+-        self.cell(0, 6, _ar("مشروع بحثي — نظام البكالوريا المصرية 2026/2027"),
++        self.cell(0, 6, _ar(_txt("مشروع بحثي — نظام البكالوريا المصرية 2026/2027",
++                               "Research Project — Egyptian Baccalaureate 2026/2027")),
+                   align="C")
+         self.set_y(16)
+         self.set_text_color(0, 0, 0)
+@@ -369,7 +409,9 @@
+     pdf.set_font("Ar", size=14)
+     pdf.set_text_color(0, 0, 0)
+     subj = cover.get("subject") or result.get("subject") or ""
+-    pdf.cell(0, 9, _ar("مشروع بحثي في مادة " + str(subj)), align="C")
++    if _EN:
++        subj = _SUBJ_EN.get(str(subj).strip(), subj)
++    pdf.cell(0, 9, _ar(_txt("مشروع بحثي في مادة ", "Research Project in ") + str(subj)), align="C")
+     pdf.ln(16)
+ 
+     def label(text):
+@@ -385,11 +427,11 @@
+         pdf.cell(0, 10, _ar(text), align="C")
+         pdf.ln(11)
+ 
+-    label("الموضوع")
++    label(_txt("الموضوع", "Topic"))
+     value_line(cover.get("title") or result.get("title") or "", 15)
+     pdf.ln(6)
+ 
+-    label("اسم الطالب")
++    label(_txt("اسم الطالب", "Student"))
+     team = cover.get("team") or []
+     if team:
+         for name in team:
+@@ -398,21 +440,21 @@
+         value_line("________________", 15)
+     pdf.ln(6)
+ 
+-    label("الصف")
+-    value_line(cover.get("grade") or "ثانية ثانوي بكالوريا", 14)
++    label(_txt("الصف", "Grade"))
++    value_line(cover.get("grade") or _txt("ثانية ثانوي بكالوريا", "Second Secondary — Baccalaureate"), 14)
+     pdf.ln(6)
+ 
+-    label("اسم المدرسة")
++    label(_txt("اسم المدرسة", "School"))
+     value_line("________________", 14)
+     pdf.ln(6)
+ 
+-    label("اسم المدرس")
++    label(_txt("اسم المدرس", "Teacher"))
+     value_line("________________", 14)
+ 
+     pdf.set_y(248)
+     pdf.set_font("Ar", size=13)
+     pdf.set_text_color(180, 30, 30)
+-    pdf.cell(0, 10, _ar("العام الدراسي:"), align="C")
++    pdf.cell(0, 10, _ar(_txt("العام الدراسي:", "Academic Year:")), align="C")
+     pdf.ln(11)
+     value_line(cover.get("academic_year") or "2026 / 2027", 14)
+ 
+@@ -421,7 +463,7 @@
+         pdf.add_page()
+     pdf.set_font("Ar", size=16)
+     pdf.set_text_color(15, 82, 87)
+-    pdf.cell(0, 10, _ar(title), align="R")
++    pdf.cell(0, 10, _ar(title), align=_al())
+     pdf.ln(12)
+     pdf.set_text_color(0, 0, 0)
+     # بنقيس القسم الأول: لو زيادة بسيطة عن الصفحة، بنضغط السطور شوية عشان
+@@ -437,20 +479,20 @@
+     pdf.add_page()
+     pdf.set_ar(16, bold=True)
+     pdf.set_text_color(15, 82, 87)
+-    pdf.cell(0, 10, _ar(f"البحث الفردي رقم {idx}"), align="R")
++    pdf.cell(0, 10, _ar(_txt(f"البحث الفردي رقم {idx}", f"Individual Research No. {idx}")), align=_al())
+     pdf.ln(12)
+ 
+     # صندوق بيانات الطالب: خلفية فاتحة وإطار وخط عريض
+     rows = []
+     _student = str(sec.get("student_name") or "").strip()
+     if _student:
+-        rows.append("الطالب: " + _student)
++        rows.append(_txt("الطالب: ", "Student: ") + _student)
+     _role = str(sec.get("role") or "").strip()
+     if _role:
+         rows.append(_role)
+     _q = str(sec.get("question") or "").strip()
+     if _q:
+-        rows.append("السؤال الفرعي: " + _q)
++        rows.append(_txt("السؤال الفرعي: ", "Sub-question: ") + _q)
+     _exec = str(sec.get("executed_part") or "").strip()
+     if _exec:
+         rows.append(_exec)
+@@ -483,7 +525,7 @@
+         for ln in wrapped:
+             pdf.set_y(y)
+             pdf.set_x(x0 + 4)
+-            pdf.cell(avail, line_h, _ar(ln), align="R")
++            pdf.cell(avail, line_h, _ar(ln), align=_al())
+             y += line_h
+         pdf.set_y(y0 + box_h + 6)
+         pdf.set_text_color(0, 0, 0)
+@@ -514,7 +556,7 @@
+     pdf.set_ar(_size)
+     flow = [("p", t) for t in paras]
+     if kp:
+-        flow.append(("h", "أهم النقاط:"))
++        flow.append(("h", _txt("أهم النقاط:", "Key Points:")))
+         flow.extend(("b", "• " + t) for t in kp)
+     _draw_flow(pdf, flow, _lh)
+ 
+@@ -523,7 +565,7 @@
+     pdf.add_page()
+     pdf.set_font("Ar", size=16)
+     pdf.set_text_color(15, 82, 87)
+-    pdf.cell(0, 10, _ar("المراجع والمصادر"), align="R")
++    pdf.cell(0, 10, _ar(_txt("المراجع والمصادر", "References")), align=_al())
+     pdf.ln(12)
+     pdf.set_text_color(0, 0, 0)
+     pdf.set_font("Ar", size=BODY_SIZE)
+@@ -551,6 +593,16 @@
+     ("مراجع", "references"),
+     ("ذكاء", "ai"),
+     ("إقرار", "ai"),
++    # النسخة الإنجليزية
++    ("cover", "cover"),
++    ("table of contents", "index"),
++    ("contents", "index"),
++    ("introduction", "intro"),
++    ("individual", "individual"),
++    ("practical", "practical"),
++    ("conclusion", "conclusion"),
++    ("references", "references"),
++    ("disclosure", "ai"),
+ )
+ 
+ 
+@@ -564,6 +616,9 @@
+ 
+ 
+ def _build_ministry_pdf(font, result, pages=None):
++    global _EN
++    _lang = str((result or {}).get("language") or "").strip().lower()
++    _EN = _lang in ("english", "en", "الإنجليزية", "انجليزي")
+     """يبني الـPDF ويرجّع (pdf, marks). لو pages اتمررت، الفهرس بيتكتب بأرقام الصفحات."""
+     pdf = _MinistryPDF(font)
+     marks = {}
+@@ -577,7 +632,7 @@
+     marks["index"] = pdf.page_no()
+     pdf.set_font("Ar", size=16)
+     pdf.set_text_color(15, 82, 87)
+-    pdf.cell(0, 10, _ar("الفهرس"), align="R")
++    pdf.cell(0, 10, _ar(_txt("الفهرس", "Table of Contents")), align=_al())
+     pdf.ln(12)
+     pdf.set_text_color(0, 0, 0)
+     pdf.set_font("Ar", size=BODY_SIZE)
+@@ -610,12 +665,12 @@
+             page_no = _index_page_for(it, pages)
+             if page_no:
+                 line = f"{line}  ....  {page_no}"
+-        pdf.cell(0, 8, _ar(line), align="R")
++        pdf.cell(0, 8, _ar(line), align=_al())
+         pdf.ln(8)
+ 
+     # 3) المقدمة
+     marks["intro"] = pdf.page_no() + 1
+-    _section(pdf, "المقدمة المشتركة", result.get("introduction") or "")
++    _section(pdf, _txt("المقدمة المشتركة", "Introduction"), result.get("introduction") or "")
+ 
+     # 4) الأبحاث الفردية
+     marks["individual"] = pdf.page_no() + 1
+@@ -624,11 +679,11 @@
+ 
+     # 5) التطبيق العملي
+     marks["practical"] = pdf.page_no() + 1
+-    _section(pdf, "التطبيق العملي", result.get("practical_application") or "")
++    _section(pdf, _txt("التطبيق العملي", "Practical Application"), result.get("practical_application") or "")
+ 
+     # 6) الخلاصة
+     marks["conclusion"] = pdf.page_no() + 1
+-    _section(pdf, "الخلاصة والنتائج والتوصيات", result.get("conclusion") or "")
++    _section(pdf, _txt("الخلاصة والنتائج والتوصيات", "Conclusion and Recommendations"), result.get("conclusion") or "")
+ 
+     # 7) المراجع
+     marks["references"] = pdf.page_no() + 1
+@@ -636,7 +691,7 @@
+ 
+     # 8) إقرار الذكاء الاصطناعي
+     marks["ai"] = pdf.page_no() + 1
+-    _section(pdf, "إقرار استخدام الذكاء الاصطناعي",
++    _section(pdf, _txt("إقرار استخدام الذكاء الاصطناعي", "AI Use Disclosure"),
+              result.get("ai_disclosure")
+              or "تم استخدام أدوات الذكاء الاصطناعي كمساعد في البحث والتنظيم "
+                 "والصياغة وفق ضوابط وزارة التربية والتعليم. الطالب مسؤول عن مراجعة "
+--- a/templates/index.html
++++ b/templates/index.html
+@@ -44,7 +44,7 @@
+       <button id="m-guided" onclick="setMode('guided')">🎓 Guided</button>
+     </div>
+     <label class="block text-[13px] font-bold mb-1">المادة *</label>
+-    <select id="rSubject" class="field">
++    <select id="rSubject" class="field" onchange="autoLangForSubject(this.value)">
+   <optgroup label="📚 المواد الأساسية — لكل الطلاب">
+     <option value="اللغة العربية">اللغة العربية</option>
+     <option value="اللغة الإنجليزية">اللغة الإنجليزية</option>
+@@ -246,7 +246,7 @@
+   <button data-tab="settings" class="bnavbtn" onclick="setTab('settings')">⚙️<span>الإعدادات</span></button>
+ </nav>
+ <script>window.__BH_TOPICS__ = {{ topics|tojson }};</script>
+-<script src="{{ url_for('static', filename='js/app.js') }}?v=112"></script>
++<script src="{{ url_for('static', filename='js/app.js') }}?v=113"></script>
+   <script src="/static/js/features.js?v=107" defer></script>
+ <script src="/static/js/compare.js?v=107" defer></script>
+ <!-- ============================================================
+--- a/static/js/app.js
++++ b/static/js/app.js
+@@ -11,6 +11,7 @@
+ let mode='express',lang='العربية',pollIv=null,activeId=null,rData=null,hTasks=[];
+ function setTab(t){['research','history','stats','settings'].forEach(k=>{$('v-'+k).classList.toggle('hidden',k!==t);document.querySelectorAll('[data-tab="'+k+'"]').forEach(b=>b.classList.toggle('on',k===t));});if(t==='history')loadHistory();if(t==='stats')loadStats();if(t==='settings')loadSettings();window.scrollTo(0,0);}
+ function setMode(m){mode=m;$('m-express').classList.toggle('on',m==='express');$('m-guided').classList.toggle('on',m==='guided');}
++function autoLangForSubject(v){try{if(String(v||"").indexOf("الإنجليزية")<0)return;var b=[].slice.call(document.querySelectorAll(".langbtn")).filter(function(x){return /English/.test(x.textContent);})[0];if(b)setLang("English",b);}catch(e){}}
+ function setLang(l,b){lang=l;document.querySelectorAll('.langbtn').forEach(x=>x.classList.remove('on'));b.classList.add('on');}
+ function updateTeamCount(){const names=$('rTeam').value.split(/[,\n،;]+/).map(s=>s.trim()).filter(Boolean);const el=$('teamCount');el.innerHTML='<span dir="ltr">'+names.length+'</span> من 4-5 طلاب';el.className='text-[11px] font-bold '+((names.length>=4&&names.length<=5)?'text-green-400':names.length>6?'text-red-400':'text-amber-400');}
+ $('rTeam').addEventListener('input',updateTeamCount);

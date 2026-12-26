@@ -327,25 +327,46 @@ def _ai_worker(task_id, stop_event):
         )
         update_task(task_id, status="completed", progress=100)
         add_log(task_id, "اكتملت المهمة بنجاح.")
-        try:
-            import tg_notify
-            tg_notify.notify_task_done(task_id, result, original)
-        except Exception as _tg_e:
-            add_log(task_id, "تعذر إرسال تيليجرام: " + str(_tg_e)[:120])
-        # إشعار الشات اللي طلب البحث (لو مسجّل) + شات صاحب الموقع، باسم صاحب البحث
-        try:
-            import tg_bot
-            _ttl = str((result or {}).get("title") or task.get("title") or "").strip()
-            _by = str(task.get("created_by")
-                      or original.get("created_by") or "").strip()
-            _origin = str(task.get("origin_chat")
-                          or original.get("origin_chat") or "").strip()
-            if _ttl:
-                tg_bot.notify(_ttl, _by, _origin)
-        except Exception:
-            pass
+        # بوابة التسليم: مفيش ورقة بتوصل لحد غير وهي عدّاة. الفحص بيحصل مرة
+        # واحدة هنا، والنتيجة هي اللي بتقرر مين ياخد إيه:
+        #   عدّت  = إشعار الطالب + ملفات صاحب الموقع.
+        #   وقفت = تنبيه لصاحب الموقع بس، والطالب مش بيوصله أي حاجة.
+        _is_paper = (task_data.get("task_type") == "research"
+                     or "individual_research" in (result or {}))
+        _gate_ok, _gate_fails, _gate_pdf = True, [], None
+        if _is_paper:
+            try:
+                import delivery_gate as _gate
+                _gate_ok, _gate_fails, _gate_pdf = _gate.gate_result(result, task_id)
+            except Exception as _g_e:
+                add_log(task_id, "تعذر تشغيل بوابة التسليم: " + str(_g_e)[:120])
+        if _gate_ok:
+            try:
+                import tg_notify
+                tg_notify.notify_task_done(task_id, result, original, pdf=_gate_pdf)
+            except Exception as _tg_e:
+                add_log(task_id, "تعذر إرسال تيليجرام: " + str(_tg_e)[:120])
+            # إشعار الشات اللي طلب البحث (لو مسجّل) + شات صاحب الموقع، باسم صاحب البحث
+            try:
+                import tg_bot
+                _ttl = str((result or {}).get("title") or task.get("title") or "").strip()
+                _by = str(task.get("created_by")
+                          or original.get("created_by") or "").strip()
+                _origin = str(task.get("origin_chat")
+                              or original.get("origin_chat") or "").strip()
+                if _ttl:
+                    tg_bot.notify(_ttl, _by, _origin)
+            except Exception:
+                pass
+        else:
+            try:
+                import tg_notify
+                tg_notify.notify_blocked(task_id, _gate_fails)
+            except Exception as _b_e:
+                add_log(task_id, "تعذر إرسال تنبيه البوابة: " + str(_b_e)[:120])
+            add_log(task_id, "بوابة التسليم وقفت الورقة: مفيش ملفات اتبعتت.")
         # بناء الـPDF في الخلفية عشان يبقى جاهز لما يدوس تحميل
-        if task_data.get("task_type") == "research":
+        if _gate_ok and task_data.get("task_type") == "research":
             try:
                 threading.Thread(target=prebuild_pdf, args=(task_id, result),
                                  daemon=True).start()

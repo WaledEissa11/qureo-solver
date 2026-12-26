@@ -15,6 +15,7 @@ import threading
 import unittest
 from unittest import mock
 
+import delivery_gate
 import research_engine
 import task_manager as tm
 import tg_bot
@@ -112,9 +113,13 @@ class TestTheChatIsRecorded(_Base, acc.TempDB):
         task_id = tm.create_task(task_data, created_by="وليد عيسى")
         tm.update_task(task_id, status="running")
         result = result or {"title": "أثر التحول الرقمي", "individual_research": []}
+        # التست ده عن مين بيتبعتله الإشعار، مش عن البوابة؛ الورقة هنا فاضية
+        # والبوابة بتمنعها بحق، فبنعزلها ومنعها ليه تستاته في test_gate_delivery.
         with mock.patch.object(research_engine.ResearchEngine, "generate_project",
                                return_value=result), \
                 mock.patch.object(tm, "prebuild_pdf", return_value=None), \
+                mock.patch.object(delivery_gate, "gate_result",
+                                  return_value=(True, [], b"%PDF-1.4\n%%EOF\n")), \
                 mock.patch.object(tg_notify, "_env", return_value=("", "")):
             tm._ai_worker(task_id, threading.Event())
         self.assertEqual(tm.get_task(task_id)["status"], "completed")
@@ -153,6 +158,8 @@ class TestTheChatIsRecorded(_Base, acc.TempDB):
         with mock.patch.object(research_engine.ResearchEngine, "generate_project",
                                return_value=result), \
                 mock.patch.object(tm, "prebuild_pdf", return_value=None), \
+                mock.patch.object(delivery_gate, "gate_result",
+                                  return_value=(True, [], b"%PDF-1.4\n%%EOF\n")), \
                 mock.patch.object(tg_notify, "_env", return_value=("", "")):
             tm._ai_worker(task_id, threading.Event())
         self.assertEqual(self.chats(), ["555", "900"])

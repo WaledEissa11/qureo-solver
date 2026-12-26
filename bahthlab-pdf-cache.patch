@@ -1,0 +1,55 @@
+--- a/app.py
++++ b/app.py
+@@ -432,6 +432,19 @@
+     return jsonify({"topics": load_topics().get(subject, [])})
+ 
+ 
++def _pdf_cache_file(task_id, template):
++    """مسار نسخة PDF محفوظة — التوليد بيبني المستند مرتين (مرة لأرقام
++    الصفحات ومرة للطباعة)، وده بياخد وقت على الموبايل. بنحفظ الناتج
++    أول مرة وبعدها بنقدّمه على طول."""
++    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "pdf_cache")
++    try:
++        os.makedirs(d, exist_ok=True)
++    except Exception:
++        return None
++    safe = "".join(c for c in str(task_id) if c.isalnum() or c in "-_")[:60]
++    return os.path.join(d, safe + "_" + str(template)[:20] + ".pdf")
++
++
+ @app.route("/api/tasks/<task_id>/pdf", methods=["GET"])
+ def task_pdf(task_id):
+     task = tm.get_task(task_id)
+@@ -447,6 +460,19 @@
+     except Exception:
+         return jsonify({"error": "Invalid task data"}), 400
+     template = (request.args.get("template") or "ministry").strip().lower()
++    cache = _pdf_cache_file(task_id, template)
++    if cache:
++        try:
++            if os.path.exists(cache) and os.path.getsize(cache) > 800:
++                with open(cache, "rb") as f:
++                    data = f.read()
++                from flask import Response
++                return Response(
++                    data, mimetype="application/pdf",
++                    headers={"Content-Disposition": 'attachment; filename="research_'
++                             + task_id + '.pdf"'})
++        except Exception:
++            pass
+     try:
+         if template == "ministry":
+             try:
+@@ -460,6 +486,12 @@
+             data = build_pdf_bytes(result)
+     except Exception as e:
+         return server_error("PDF build failed")
++    if cache:
++        try:
++            with open(cache, "wb") as f:
++                f.write(data)
++        except Exception:
++            pass
+     from flask import Response
+     return Response(
+         data,

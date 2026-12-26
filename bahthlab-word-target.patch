@@ -1,0 +1,23 @@
+--- a/research_engine.py
++++ b/research_engine.py
+@@ -59,7 +59,10 @@
+ 
+ MIN_STUDENT_WORDS = 580
+ MIN_PRACTICAL_WORDS = 180
+-TARGET_TOTAL_MIN = 3600
++# مواصفات الوزارة: التقرير كله من 3000 لـ 5000 كلمة، ونصيب الطالب
++# 600-1000 كلمة. كان 3600، فكان بيوسّع بحث 3400 كلمة سليم ويعلّق
++# المهمة عند 66% عشان يوصل لرقم مش مطلوب أصلاً.
++TARGET_TOTAL_MIN = 3000
+ MAX_EXPAND_ROUNDS = 3
+ PER_STUDENT_TARGET_MAX = 1300
+ SHARED_WORDS_ESTIMATE = 1200
+@@ -880,7 +883,7 @@
+         return w
+ 
+     def _per_student_target(self, n_team):
+-        """هدف كلمات لكل طالب يضمن إن الإجمالي يعدّي 3600 من أول مرة."""
++        """هدف كلمات لكل طالب يضمن إن الإجمالي يعدّي 3000 من أول مرة."""
+         n = max(1, int(n_team))
+         need = TARGET_TOTAL_MIN + 200 - SHARED_WORDS_ESTIMATE
+         return min(PER_STUDENT_TARGET_MAX, max(MIN_STUDENT_WORDS, -(-need // n)))
