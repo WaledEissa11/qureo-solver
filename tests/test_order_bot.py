@@ -558,6 +558,13 @@ class TestServicesAndButtons(unittest.TestCase):
         order_bot._ORDERS.clear()
         self.addCleanup(order_bot._ORDERS.clear)
 
+    def test_group_price_is_sixty_per_student(self):
+        """الجماعي 60 للطالب: 2 = 120، 3 = 180، 4 = 240، 5 = 300."""
+        self.assertEqual(order_bot.service_price("single"), "60")
+        for n, total in ((2, "120"), (3, "180"), (4, "240"), (5, "300")):
+            self.assertEqual(order_bot.service_price("group", n), total, n)
+        self.assertEqual(order_bot.service_price("group", None), "120")
+
     def test_welcome_copy_is_verbatim(self):
         text = order_bot.welcome_text("منى")
         self.assertEqual(text, (
