@@ -193,6 +193,7 @@ def build_pdf_bytes(data):
 
     def para(text, size=12, h=7, align=None, color=(15, 23, 42), before=0, after=0):
         align = align or _dir()
+        text = code_guard.break_inline_code(text)
         if before:
             pdf.ln(before)
         pdf.set_font("DocFont", size=size)

@@ -80,7 +80,7 @@ def _para_single(text, size=24, bold=False, color=None, align=None):
 
 
 def _para(text, **kw):
-    lines = str(text or '').split('\n')
+    lines = code_guard.break_inline_code(str(text or '')).split('\n')
     if not lines:
         lines = ['']
     return ''.join(_para_single(l, **kw) for l in lines)

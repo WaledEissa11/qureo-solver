@@ -54,6 +54,54 @@ def is_fence(line):
     return str(line or "").strip().startswith(FENCE)
 
 
+_AR_CHAR = re.compile(r"[\u0600-\u06FF]")
+
+
+def split_trailing_code(line):
+    """سطر فيه جملة عربية وبعدها كود على نفس السطر.
+
+    بيرجّع (النص العربي، الكود) أو (السطر زي ما هو، ""). الشكل ده هو اللي
+    ضيّع الكود قبل كده: السطر كله كان بيتعامل كنص عربي، فحارس الإنجليزي
+    مسح أسماء الدوال وbidi قلب الرموز.
+    """
+    s = str(line or "")
+    last = None
+    for m in _AR_CHAR.finditer(s):
+        last = m.end()
+    if not last:
+        return s, ""
+    tail = s[last:].strip()
+    if not tail or not _LATIN_RE.search(tail):
+        return s, ""
+    prose = s[:last].rstrip()
+    # النقطتين/الشرطة اللي بعد الجملة بتاعة النص، مش الكود
+    while tail[:1] in (":", "-", "–", "—", "،", "="):
+        if tail[:1] == ":":
+            prose += ":"
+        tail = tail[1:].lstrip()
+    if not tail:
+        return prose, ""
+    if is_code_line(tail):
+        return prose, tail
+    return s, ""
+
+
+def break_inline_code(text):
+    """بيحوّل «جملة عربية: def f(x):» لسطرين: الجملة، وبعدها الكود."""
+    if not isinstance(text, str) or not text:
+        return text
+    out = []
+    for _flag, line in lines(text):
+        prose, code = split_trailing_code(line)
+        if code:
+            if prose.strip():
+                out.append(prose)
+            out.append(code)
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
 def lines(text):
     """[(is_code, line), ...] — الكود بين الفنسات كود حتى لو شكله نص."""
     out = []
@@ -72,23 +120,23 @@ def has_code(text):
 
 
 def map_prose(text, fn):
-    """بيشغّل fn على النص العادي بس، وسطور الكود بتعدّي زي ما هي.
+    """بيشغّل fn على النص العادي بس، والكود بيعدّي زي ما هو.
 
-    fn بتاخد نص وترجّع نص. أسطر الكود بتتجمع مع بعض في جزء واحد عشان تفضل
-    بنفس فواصلها.
+    الكود ممكن يكون سطر كامل، أو جزء في آخر سطر عربي؛ الجزء ده بيتفصل
+    ويتحفظ زي ما هو.
     """
     if not isinstance(text, str) or not text:
         return text
-    out, buf, buf_is_code = [], [], None
+    out = []
     for flag, line in lines(text):
-        if buf_is_code is None or flag == buf_is_code:
-            buf.append(line)
-            buf_is_code = flag
+        if flag:
+            out.append(line)
             continue
-        chunk = "\n".join(buf)
-        out.append(chunk if buf_is_code else fn(chunk))
-        buf, buf_is_code = [line], flag
-    if buf:
-        chunk = "\n".join(buf)
-        out.append(chunk if buf_is_code else fn(chunk))
+        prose, code = split_trailing_code(line)
+        if not code:
+            out.append(fn(line))
+            continue
+        if prose.strip():
+            out.append(fn(prose))
+        out.append(code)
     return "\n".join(out)
