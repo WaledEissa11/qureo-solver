@@ -81,10 +81,10 @@ BTN_GROUP = "بحث جماعي — 300 جنيه"
 SERVICES = {
     "single": {"label": "بحث فردي (طالب واحد)", "short": "بحث فردي",
                "price": "60", "students": 1,
-               "steps": ("name", "phone", "subject")},
+               "steps": ("name", "phone", "subject", "title")},
     "group": {"label": "بحث جماعي (من 2 إلى 5 طلاب)", "short": "بحث جماعي",
               "price": "300", "students": None,
-              "steps": ("name", "phone", "students", "subject")},
+              "steps": ("name", "phone", "students", "subject", "title", "mates")},
 }
 DEFAULT_SERVICE = "group"
 # الأسئلة بنص واليد بالحرف.
@@ -94,6 +94,10 @@ MSG_BAD_PHONE = "الرقم ده مش شكله رقم موبايل. ابعته �
 MSG_ASK_COUNT = "كم عدد الطلاب في البحث؟ (من 2 لـ5)"
 MSG_BAD_COUNT = "العدد لازم يكون من 2 لـ 5. اكتب العدد تاني."
 MSG_ASK_SUBJECT = "ما هي المادة أو اسم المشروع؟"
+MSG_ASK_TITLE = "اكتب عنوان البحث زي ما تحب يطلع في الغلاف:"
+MSG_BAD_TITLE = "العنوان قصير. اكتب عنوان أوضح للبحث:"
+MSG_ASK_MATES = "اكتب أسماء باقي الطلاب ({n} أسماء، بينهم فاصلة):"
+MSG_BAD_MATES = "محتاج اسم واحد على الأقل. اكتب أسماء باقي الطلاب بينهم فاصلة:"
 # الجملة الأخيرة في رسالة الشكر ثابت لوحده عشان تتغير من مكان واحد.
 MSG_DONE_TAIL = "لو مناسب، حوّل المبلغ كامل مقدم على فودافون كاش وابعت الموضوع — ونبدأ فوراً."
 MSG_DELIVERY_LINE = "مدة التسليم: من 2 لـ3 أيام"
@@ -682,9 +686,11 @@ def load_order_states(path=None):
             "ts": float(value.get("ts") or 0),
         }
         # ملفات قديمة ملهاش البيانات دي — بنقراها لو موجودة وبس.
-        for key in ("name", "phone", "subject", "students", "price", "service"):
+        for key in ("name", "phone", "subject", "title", "students", "price", "service"):
             if value.get(key):
                 row[key] = str(value.get(key))
+        if value.get("mates"):
+            row["mates"] = [str(n) for n in value.get("mates") or []]
         _ORDER_STATES[str(order_id)] = row
         loaded += 1
         try:
@@ -901,6 +907,17 @@ def clean_phone(text):
     return digits
 
 
+def clean_names(text):
+    """أسماء مفصولة بفاصلة أو سطر جديد. مش بنقسم على «و» — بتقطع أسماء."""
+    parts = re.split(r"[,\n،;]+", str(text or ""))
+    out = []
+    for part in parts:
+        name = " ".join(part.split())[:80]
+        if name:
+            out.append(name)
+    return out
+
+
 def clean_count(text):
     """عدد الطلاب 1-5، أو 0 لو مش رقم في المدى."""
     digits = _digits_only(text)
@@ -927,6 +944,8 @@ def _order_text(chat, data, username="", full_name=""):
         "الرقم: " + str(data.get("phone") or ""),
         "عدد الطلاب: " + str(data.get("students") or svc["students"] or "1"),
         "المادة / الخدمة: " + str(data.get("subject") or ""),
+        "عنوان البحث: " + (str(data.get("title") or "") or "مفيش"),
+        "باقي الطلاب: " + ("، ".join(data.get("mates") or []) or "مفيش"),
         "اليوزر: " + user,
         "",
         "الشات: " + str(chat),
@@ -989,6 +1008,8 @@ def _finish(chat, data, username="", full_name=""):
         "name": str(data.get("name") or ""),
         "phone": str(data.get("phone") or ""),
         "subject": str(data.get("subject") or ""),
+        "title": str(data.get("title") or ""),
+        "mates": list(data.get("mates") or []),
         "students": str(data.get("students") or ""),
         "price": str(data.get("price") or ""),
         "service": str(data.get("service") or ""),
@@ -1043,6 +1064,31 @@ def _answer(chat, st, text, username="", full_name=""):
         if not subject:
             return MSG_ASK_SUBJECT
         data["subject"] = subject
+        st["step"] = "title"
+        return MSG_ASK_TITLE
+
+    if step == "title":
+        title = " ".join(str(text or "").split())[:200]
+        # عنوان قصير جدًا بيتسأل مرة واحدة، وبعدها بنمشي باللي اتكتب —
+        # الطالب مايتعلقش في سؤال مش عارف يجاوبه.
+        if len(title) < 3 and not data.get("_title_retry"):
+            data["_title_retry"] = 1
+            return MSG_BAD_TITLE
+        data["title"] = title or str(data.get("subject") or "")
+        if "mates" in steps:
+            st["step"] = "mates"
+            return MSG_ASK_MATES.format(n=max(1, int(data.get("students") or 2) - 1))
+        return _finish(chat, data, username=username, full_name=full_name)
+
+    if step == "mates":
+        mates = clean_names(text)
+        need = max(1, int(data.get("students") or 2) - 1)
+        if not mates and not data.get("_mates_retry"):
+            data["_mates_retry"] = 1
+            return MSG_BAD_MATES
+        if not mates:
+            mates = [" ".join(str(text or "").split())[:80]]
+        data["mates"] = mates[:need]
         return _finish(chat, data, username=username, full_name=full_name)
 
     _order_reset(chat)
@@ -1257,18 +1303,19 @@ def _answer_callback(token, callback_id):
 def _paper_task_data(order_id, order):
     """بيانات مهمة البحث اللي بتتبني من الطلب نفسه.
 
-    الطلب فيه: الاسم، الرقم، عدد الطلاب، والمادة/المشروع. مفيش عنوان منفصل
-    ومفيش أسماء باقي الفريق، فالعنوان هو نص المادة اللي الطالب كتبه، والفريق
-    هو الاسم اللي كتبه — يعني ورقة طالب واحد حتى لو الطلب جماعي.
+    العنوان هو اللي الطالب كتبه في سؤال «عنوان البحث»، والفريق هو اسمه +
+    أسماء باقي الطلاب في الطلب الجماعي، فكل طالب بياخد قسمه في الورقة.
     """
     order = order or {}
     subject = " ".join(str(order.get("subject") or "").split())
     name = " ".join(str(order.get("name") or "").split())
+    title = " ".join(str(order.get("title") or "").split()) or subject
+    team = [name] + [str(n).strip() for n in (order.get("mates") or []) if str(n).strip()]
     return {
         "task_type": "research",
-        "title": subject,
+        "title": title,
         "subject": subject,
-        "team": name,
+        "team": "، ".join(t for t in team if t),
         "mode": "express",
         "output_language": "العربية",
         "created_by": name,

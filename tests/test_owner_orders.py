@@ -431,6 +431,24 @@ class TestConfirmingCreatesThePaper(_Base, acc.TempDB):
     def owner_text(self, sent):
         return [text for chat, text in sent if chat == OWNER_CHAT][0]
 
+    def test_a_three_student_order_carries_three_names(self):
+        data = order_bot._paper_task_data("ORD-0001", {
+            "name": "أحمد علي", "subject": "الحاسب الآلي",
+            "title": "أثر التحول الرقمي في مهارات البرمجة",
+            "mates": ["منى حسن", "سارة علي"], "chat": "555"})
+        self.assertEqual(data["title"], "أثر التحول الرقمي في مهارات البرمجة")
+        self.assertEqual(data["team"], "أحمد علي، منى حسن، سارة علي")
+
+    def test_the_task_title_is_the_title_not_the_subject(self):
+        self.add_order("ORD-0001")
+        order_bot._ORDER_STATES["ORD-0001"]["title"] = "أثر التحول الرقمي في مهارات البرمجة"
+        self.confirm()
+        task_id = tm.find_tasks_by_order(["ORD-0001"])["ORD-0001"]["id"]
+        saved = json.loads(tm.get_task(task_id)["checkpoint_data"])
+        self.assertEqual(saved["title"], "أثر التحول الرقمي في مهارات البرمجة")
+        self.assertEqual(saved["subject"], "اللغة العربية")
+        self.assertEqual(saved["team"], "أحمد علي")
+
     def test_confirming_starts_the_paper_from_the_order(self):
         self.add_order("ORD-0001")
         action, sent = self.confirm()

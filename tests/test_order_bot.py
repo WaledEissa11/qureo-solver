@@ -85,13 +85,17 @@ class TestOrderHappyPath(unittest.TestCase):
             (555, "+20 101 234 5678", "student1", "أحمد"),
             (555, "3", "student1", "أحمد"),
             (555, "أثر التحول الرقمي على اللغة", "student1", "أحمد"),
+            (555, "أثر التحول الرقمي في مهارات البرمجة", "student1", "أحمد"),
+            (555, "منى حسن، سارة علي", "student1", "أحمد"),
         ])
         to_owner = [text for chat, text in sent if chat == OWNER_CHAT]
         self.assertEqual(len(to_owner), 1, sent)
         order = to_owner[0]
         for piece in ("طلب بحث جديد — بحث جماعي (300 جنيه)",
                       "الاسم: أحمد علي", "الرقم: 01012345678",
-                      "عدد الطلاب: 3", "اليوزر: @student1", "الشات: 555"):
+                      "عدد الطلاب: 3", "اليوزر: @student1", "الشات: 555",
+                      "عنوان البحث: أثر التحول الرقمي في مهارات البرمجة",
+                      "باقي الطلاب: منى حسن، سارة علي"):
             self.assertIn(piece, order)
         self.assertIn("المادة / الخدمة: أثر التحول الرقمي على اللغة", order)
         self.assertRegex(order, r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
@@ -104,6 +108,8 @@ class TestOrderHappyPath(unittest.TestCase):
             (556, "01098765432", "s2", "منى"),
             (556, "5", "s2", "منى"),
             (556, "اللغة العربية", "s2", "منى"),
+            (556, "أثر القراءة على التحصيل", "s2", "منى"),
+            (556, "سارة علي، نور حسن، عمر حسن، هدى محمد", "s2", "منى"),
         ])
         thanks = [text for chat, text in sent if chat == "556" and "وصلنا طلبك" in text]
         self.assertEqual(len(thanks), 1)
@@ -818,13 +824,15 @@ class TestServicesAndButtons(unittest.TestCase):
                         "message": {"chat": {"id": 5}}}), "")
         self.assertIsNone(order_bot._order_get(5))
 
-    def test_individual_flow_asks_name_phone_and_subject_only(self):
+    def test_individual_flow_asks_name_phone_subject_and_title_only(self):
         with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
             order_bot._order_start(31, "single")
             self.assertEqual(order_bot.reply_for("منى", chat=31), order_bot.MSG_ASK_PHONE)
             self.assertEqual(order_bot.reply_for("01012345678", chat=31),
                              order_bot.MSG_ASK_SUBJECT, "الفردي مش بيسأل عن عدد الطلاب")
-            done = order_bot.reply_for("اللغة العربية", chat=31)
+            self.assertEqual(order_bot.reply_for("اللغة العربية", chat=31),
+                             order_bot.MSG_ASK_TITLE)
+            done = order_bot.reply_for("أثر القراءة على التحصيل", chat=31)
         self.assertIn("(اللغة العربية - 1 طلاب)", done, "الفردي بيتكتب فيه 1")
         self.assertIsNone(order_bot._order_get(31), "الطلب خلص: مفيش سؤال زيادة")
         msg = notify.call_args[0][0]
@@ -832,6 +840,47 @@ class TestServicesAndButtons(unittest.TestCase):
         self.assertIn("عدد الطلاب: 1", msg)
         self.assertIn("المادة / الخدمة: اللغة العربية", msg)
         self.assertIn("اليوزر: مفيش يوزر", msg)
+        self.assertIn("عنوان البحث: أثر القراءة على التحصيل", msg)
+        self.assertIn("باقي الطلاب: مفيش", msg, "الفردي مابيسألش عن أسماء فريق")
+
+    def test_a_short_title_is_asked_once_then_accepted(self):
+        """عنوان قصير: سؤال تاني مرة واحدة، وبعدها بنمشي باللي اتكتب."""
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True):
+            order_bot._order_start(51, "single")
+            order_bot.reply_for("منى", chat=51)
+            order_bot.reply_for("01012345678", chat=51)
+            order_bot.reply_for("اللغة العربية", chat=51)
+            self.assertEqual(order_bot.reply_for("؟", chat=51), order_bot.MSG_BAD_TITLE)
+            self.assertEqual(order_bot._order_get(51)["step"], "title")
+            self.assertIn("(اللغة العربية", order_bot.reply_for("؟", chat=51))
+
+    def test_nonsense_team_names_never_trap_the_student(self):
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            order_bot._order_start(52, "group")
+            order_bot.reply_for("منى", chat=52)
+            order_bot.reply_for("01012345678", chat=52)
+            order_bot.reply_for("3", chat=52)
+            order_bot.reply_for("اللغة العربية", chat=52)
+            order_bot.reply_for("أثر القراءة على التحصيل", chat=52)
+            self.assertEqual(order_bot.reply_for("،،", chat=52), order_bot.MSG_BAD_MATES)
+            done = order_bot.reply_for("،،", chat=52)
+        self.assertIn("وصلنا طلبك", done)
+        self.assertIsNone(order_bot._order_get(52), "الطلب خلص رغم الكلام الغريب")
+        msg = notify.call_args[0][0]
+        self.assertIn("باقي الطلاب: ،،", msg)
+
+    def test_the_group_flow_asks_for_the_other_names(self):
+        with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
+            order_bot._order_start(53, "group")
+            order_bot.reply_for("منى", chat=53)
+            order_bot.reply_for("01012345678", chat=53)
+            order_bot.reply_for("3", chat=53)
+            order_bot.reply_for("اللغة العربية", chat=53)
+            self.assertEqual(order_bot.reply_for("أثر القراءة على التحصيل", chat=53),
+                             order_bot.MSG_ASK_MATES.format(n=2))
+            order_bot.reply_for("سارة علي، نور حسن", chat=53)
+        msg = notify.call_args[0][0]
+        self.assertIn("باقي الطلاب: سارة علي، نور حسن", msg)
 
     def test_group_flow_rejects_one_and_six(self):
         with _env():
@@ -842,9 +891,13 @@ class TestServicesAndButtons(unittest.TestCase):
                 self.assertEqual(order_bot.reply_for(bad, chat=41), order_bot.MSG_BAD_COUNT, bad)
                 self.assertEqual(order_bot._order_get(41)["step"], "students")
             self.assertEqual(order_bot.reply_for("2", chat=41), order_bot.MSG_ASK_SUBJECT)
+            self.assertEqual(order_bot.reply_for("اللغة العربية", chat=41),
+                             order_bot.MSG_ASK_TITLE)
+            self.assertEqual(order_bot.reply_for("أثر القراءة على التحصيل", chat=41),
+                             order_bot.MSG_ASK_MATES.format(n=1))
             with mock.patch.object(order_bot, "_notify_owner", return_value=True):
                 self.assertIn("(اللغة العربية - 2 طلاب)",
-                              order_bot.reply_for("اللغة العربية", chat=41))
+                              order_bot.reply_for("سارة علي", chat=41))
 
     def test_thank_you_copy_is_verbatim(self):
         text = order_bot.thank_you({"service": "group", "price": "300",
@@ -913,6 +966,9 @@ class TestServicesAndButtons(unittest.TestCase):
                     if count:
                         order_bot.reply_for(count, chat=21)
                     order_bot.reply_for("اللغة العربية", chat=21)
+                    order_bot.reply_for("أثر القراءة على التحصيل", chat=21)
+                    if count:
+                        order_bot.reply_for("سارة علي، نور حسن", chat=21)
                 msg = notify.call_args[0][0]
                 short = "بحث فردي" if service == "single" else "بحث جماعي"
                 self.assertEqual(msg.splitlines()[0],
@@ -1191,6 +1247,11 @@ class TestAdminButtons(unittest.TestCase):
         self.cfg = mock.patch.object(order_bot, "_cfg", return_value=("tok", self.OWNER))
         self.cfg.start()
         self.addCleanup(self.cfg.stop)
+        # تأكيد التحويل بينشئ مهمة بحث حقيقية؛ هنا مش بنقيس ده.
+        paper = mock.patch.object(order_bot, "_create_paper_for_order",
+                                  return_value=("started", ""), create=True)
+        paper.start()
+        self.addCleanup(paper.stop)
 
     def _order(self, chat="555"):
         with _env(), mock.patch.object(order_bot, "_notify_owner", return_value=True) as notify:
@@ -1198,6 +1259,7 @@ class TestAdminButtons(unittest.TestCase):
             order_bot.reply_for("منى", chat=chat)
             order_bot.reply_for("01012345678", chat=chat)
             order_bot.reply_for("اللغة العربية", chat=chat)
+            order_bot.reply_for("أثر القراءة على التحصيل", chat=chat)
         order_id = list(order_bot._ORDER_STATES)[-1]
         return order_id, notify
 
