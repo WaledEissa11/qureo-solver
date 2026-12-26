@@ -433,8 +433,12 @@ class TestStartupIdentity(unittest.TestCase):
     def test_identity_line_uses_the_real_username(self):
         code, out, _ = self._run_main(lambda url, timeout=None: self._getme("BahthLabEgBot"))
         self.assertEqual(code, 0)
-        self.assertEqual(out.strip(), order_bot.MSG_BOT_RUNNING.format(
+        lines = out.strip().splitlines()
+        self.assertEqual(lines[0], order_bot.MSG_BOT_RUNNING.format(
             username="@BahthLabEgBot"))
+        # وبعده سطر مسار البيانات، عشان يبان أين بتتكتب الحالة
+        self.assertEqual(lines[1], order_bot.MSG_DATA_PATH.format(
+            path=order_bot.ORDER_STATE_PATH))
 
     # ------------------------------------------------------ توكن غلط عند البدء
 
