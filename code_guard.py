@@ -81,7 +81,9 @@ def split_trailing_code(line):
         tail = tail[1:].lstrip()
     if not tail:
         return prose, ""
-    if is_code_line(tail):
+    # «كود» يعني جملة برمجية (تعريف/حلقة/نداء/إسناد)، مش معادلة رياضية:
+    # «المقارنات = n(n-1)/2» دي معادلة، ومكانهاش سطر لوحده.
+    if _CODE_START.match(tail) or (_ASSIGN.search(tail) and _CALL.search(tail)):
         return prose, tail
     return s, ""
 

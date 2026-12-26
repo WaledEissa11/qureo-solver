@@ -67,51 +67,54 @@ def fix_paper_lists(data):
 
 
 # ============ حذف الكلمات الإنجليزية الدخيلة ============
-_ALLOWED_LATIN = {
-    "DOI", "URL", "API", "PDF", "HTML", "JSON", "XML", "HTTP", "HTTPS",
-    "AI", "ML", "NLP", "SQL", "CSS", "LLM", "GPT", "3D", "4D", "5G",
-    "ChatGPT", "LanguageTool", "OpenAI", "Google", "Microsoft", "Apple",
-    "Amazon", "Meta", "Twitter", "Facebook", "Instagram", "YouTube",
-    "Wikipedia", "LinkedIn", "TikTok", "Gemini", "Claude", "WhatsApp",
-    "UNESCO", "WHO", "UNICEF", "NATO", "EU", "UN", "UNDP", "UNHCR",
-    "ILO", "IMF", "WTO", "FAO", "ALECSO",
-    "JSTOR", "Scopus", "CrossRef", "OpenAlex", "PubMed", "ArXiv",
-    "IEEE", "ACM", "Springer", "Elsevier",
-    "COVID-19", "COVID", "DNA", "RNA", "HIV", "AIDS", "SARS", "PCR",
-    "GDP", "GNP", "CPI", "HDI", "FDI", "ISO", "USD", "EGP", "EUR", "GBP",
-    "U.S.", "U.K.", "U.N.", "Dr.", "Mr.", "Mrs.", "Prof.",
-    "Excel", "PowerPoint", "OneDrive", "Word", "Windows", "macOS", "Linux",
-    # أسماء دوال رياضية بتفضل زي ما هي في نص عادي
-    "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "lim",
-    "max", "min", "det", "mod", "gcd",
+# الهدف الأصلي: الموديل بيحشر أدوات ربط إنجليزية (the, and, of, with) جوّه جملة
+# عربية. اللي مش مقصود خالص: أسماء منتجات ومصطلحات ومتغيرات ومعادلات.
+# عشان كده القايمة بقت «كلمات ضوضاء» مش «كلمات مسموحة»: أي كلمة مش في القايمة
+# دي بتفضل زي ما هي. اللي مش متأكدين منه بيتحفظ، مش بيتمسح.
+_STRAY_WORDS = {
+    "the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "with",
+    "by", "as", "at", "from", "into", "about", "over", "after", "before",
+    "between", "during", "without", "within", "upon", "via", "per",
+    "is", "are", "was", "were", "be", "been", "being", "am",
+    "this", "that", "these", "those", "it", "its", "their", "they", "them",
+    "we", "you", "he", "she", "his", "her", "our", "us",
+    "not", "but", "if", "then", "than", "so", "such", "also", "very",
+    "can", "could", "should", "would", "will", "shall", "may", "might",
+    "must", "more", "most", "some", "any", "all", "each", "other",
+    "however", "therefore", "thus", "hence", "whereas", "while",
 }
 
 _LATIN_TOKEN = re.compile(r"\b[A-Za-z][A-Za-z0-9._\-]*\b")
 
 
 def _strip_stray_english(text):
+    """بيشيل أدوات الربط الإنجليزية الدخيلة بس، وبيسيب أي مصطلح أو معادلة.
+
+    قبل كده كان قايمة «كلمات مسموحة»: أي كلمة لاتينية مش فيها بتتمسح، فده كان
+    بيمسح أسماء البرامج (VS Code) وأجزاء المعادلات (n-1) من نص الطالب.
+    """
     if not isinstance(text, str) or not text:
         return text, 0
     protected = []
+
     def _protect(match):
         idx = len(protected)
         protected.append(match.group(0))
         return "\uE000" + str(idx) + "\uE001"
+
     work = re.sub(r"https?://[^\s]+", _protect, text)
     work = re.sub(r"10\.\d{4,9}/\S+", _protect, work)
     removed = 0
+
     def _replace(match):
         nonlocal removed
         token = match.group(0)
-        if token in _ALLOWED_LATIN:
-            return token
-        # حرف واحد مش «كلمة إنجليزية دخيلة»: ده متغير في معادلة (x, y) أو
-        # أول حرف في اسم. قبل كده كان الحروف الكبيرة بس هي اللي بتتحفظ،
-        # فمتغيرات المعادلات كانت بتتمسح والـPDF يطلع $$( ,) = $$.
-        if len(token) == 1 and token.isalpha():
-            return token
-        removed += 1
-        return ""
+        # كلمة ضوضاء صغيرة كلها حروف صغيرة؟ تتشال. غير كده تفضل زي ما هي.
+        if token.islower() and token in _STRAY_WORDS:
+            removed += 1
+            return ""
+        return token
+
     result = _LATIN_TOKEN.sub(_replace, work)
     for idx, orig in enumerate(protected):
         result = result.replace("\uE000" + str(idx) + "\uE001", orig)
@@ -121,10 +124,7 @@ def _strip_stray_english(text):
 
 
 def _strip_prose_only(text):
-    """زي _strip_stray_english بس سطور الكود بتعدّي زي ما هي.
-
-    أسماء الدوال والمتغيرات في الكود إنجليزي، وكانت بتتمسح كلها.
-    """
+    """زي _strip_stray_english بس سطور الكود بتعدّي زي ما هي."""
     removed = [0]
 
     def _clean(chunk):

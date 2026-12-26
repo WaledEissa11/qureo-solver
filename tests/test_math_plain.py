@@ -53,11 +53,15 @@ class TestStrayEnglishKeepsVariables(unittest.TestCase):
         fix_stray_english(data)
         self.assertIn("x + y = 5", data["introduction"])
 
-    def test_stray_english_words_are_still_removed(self):
-        data = {"introduction": "النتيجة overall جيدة والبحث complete."}
+    def test_stray_english_filler_is_removed_but_real_words_are_kept(self):
+        # الضوضاء (أدوات ربط) بتتشال، والكلمات اللي ليها معنى بتفضل:
+        # الحذف الأعمى كان بيمسح أسماء برامج وأجزاء معادلات من نص الطالب.
+        data = {"introduction": "النتيجة about the overall جيدة والبحث complete."}
         fix_stray_english(data)
-        self.assertNotIn("overall", data["introduction"])
-        self.assertNotIn("complete", data["introduction"])
+        self.assertNotIn(" about ", data["introduction"])
+        self.assertNotIn(" the ", data["introduction"])
+        self.assertIn("overall", data["introduction"])
+        self.assertIn("complete", data["introduction"])
 
 
 class TestDocumentConversion(unittest.TestCase):
