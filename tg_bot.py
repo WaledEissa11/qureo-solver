@@ -260,8 +260,25 @@ def _loop():
             time.sleep(5)
 
 
+_STARTED = False
+_START_LOCK = threading.Lock()
+
+
 def start():
-    token, _ = _cfg()
-    if not token:
-        return
-    threading.Thread(target=_loop, daemon=True).start()
+    """بيبدأ البولنج، ومرة واحدة بس في العملية.
+
+    تيليجرام بيرجّع 409 Conflict لو اتنين بيعملوا getUpdates بنفس
+    التوكن، والاتنين بيقفوا، فالحرس ده بيمنع التكرار جوّا نفس العملية.
+    بترجّع True لو بدأت دلوقت، وFalse لو كانت شغالة أصلاً أو مفيش توكن.
+    """
+    global _STARTED
+    with _START_LOCK:
+        if _STARTED:
+            return False
+        token, _ = _cfg()
+        if not token:
+            return False
+        threading.Thread(target=_loop, daemon=True,
+                         name="marwal-poll").start()
+        _STARTED = True
+        return True

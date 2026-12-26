@@ -151,7 +151,24 @@ def run_bot():
         time.sleep(3600)
 
 
+def _start_marwal_poller():
+    """بوت MARWAL بيرد على الأوامر: البولنج بيشتغل من دور الويب بس.
+
+    خدمة واحدة بس تعمل getUpdates بنفس التوكن؛ لو اتنين اشتغلوا تيليجرام
+    بيرجّع 409 والاتنين بيقفوا. الدور بيتحدد بـQUREO_ROLE: الدالة دي
+    بتتنادى من run_web بس، ودور البوت مالوش دعوة بيها.
+    الويب هو اللي معاه قاعدة البيانات ولينك الموقع اللي الردود
+    بتقراهم. لو التوكن مش موجود مابيحصلش حاجة.
+    """
+    try:
+        import tg_bot
+        tg_bot.start()
+    except Exception:
+        pass
+
+
 def run_web():
+    _start_marwal_poller()
     import app as web
     host = (os.getenv("QUREO_HOST") or "0.0.0.0").strip()
     port = int(os.getenv("PORT") or os.getenv("QUREO_PORT") or 5000)
