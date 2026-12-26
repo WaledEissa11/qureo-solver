@@ -538,21 +538,31 @@ def _pick_attachment(msg):
     return ("document", file_id) if file_id else ("", "")
 
 
+# الطلبات اللي إثبات جديد بيخصّها: لسه مستنية التحويل، أو مدفوعة، أو مرفوضة
+# (المرفوض بيرجع «جديد» لما الإثبات الجديد يوصل). المسلَّم مش منها.
+PROOF_STATES = ("new", "paid", "rejected")
+
+
 def _open_order_for(chat):
-    """آخر طلب للشات ده حالته «جديد» (مستني التحويل)، أو None."""
+    """آخر طلب للشات ده إثبات جديد يخصّه (جديد/مدفوع/مرفوض)، أو None."""
     best = None
     for order_id, order in _ORDER_STATES.items():
         order = order or {}
         if str(order.get("chat") or "") != str(chat):
             continue
-        if str(order.get("state") or "") != "new":
+        if str(order.get("state") or "") not in PROOF_STATES:
             continue
         if best is None or float(order.get("ts") or 0) >= float(best[1].get("ts") or 0):
             best = (str(order_id), order)
     return best
 
 
-def _proof_caption(order_id, data, chat, kind="photo", partial=False):
+MSG_REOPENED = "الحالة: كان مرفوض، رجع جديد بالإثبات ده."
+MSG_ALREADY_PAID = "الحالة: الطلب مدفوع بالفعل."
+
+
+def _proof_caption(order_id, data, chat, kind="photo", partial=False,
+                   previous_state=""):
     """الكابشن اللي بيوصل لصاحب المشروع مع الصورة: الطلب ومين صاحبه."""
     data = data or {}
     head = "🧾 إثبات تحويل" if kind == "photo" else "📎 ملف من طالب"
@@ -568,6 +578,10 @@ def _proof_caption(order_id, data, chat, kind="photo", partial=False):
     if phone:
         lines.append("الرقم: " + phone)
     lines.append("الشات: " + str(chat))
+    if previous_state == "rejected":
+        lines.append(MSG_REOPENED)
+    elif previous_state == "paid":
+        lines.append(MSG_ALREADY_PAID)
     return "\n".join(lines)
 
 
@@ -595,8 +609,15 @@ def handle_attachment(token, chat, kind, file_id, username="", full_name="",
     found = _open_order_for(chat)
     if found:
         order_id, order = found
+        previous = str(order.get("state") or "")
+        if previous == "rejected":
+            # الطالب عمل اللي البوت طلبه منه: إثبات تاني. الطلب بيرجع «جديد»
+            # عشان صاحب المشروع يقدر يأكده — والطالب نفسه مش بيغيّر غير ده.
+            order["state"] = "new"
+            save_order_states()
         forward(token, owner, file_id,
-                _proof_caption(order_id, order, chat, kind), kind=kind)
+                _proof_caption(order_id, order, chat, kind,
+                               previous_state=previous), kind=kind)
         return MSG_PROOF_ACK
 
     return MSG_NO_OPEN_ORDER

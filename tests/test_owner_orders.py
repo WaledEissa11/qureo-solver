@@ -237,6 +237,56 @@ class TestProofPhotos(_Base):
         self.assertEqual(out, "")
         forward.assert_not_called()
 
+    def test_a_rejected_order_reopens_when_the_proof_arrives(self):
+        """البوت طلب إثبات تاني، فلازم يقبله ويرجّع الطلب «جديد»."""
+        self.add_order("ORD-0001", state="rejected")
+        with _env():
+            forward = mock.Mock()
+            out = order_bot.handle_attachment("tok", STUDENT, "photo", "photo-big",
+                                              forward=forward)
+        self.assertEqual(out, order_bot.MSG_PROOF_ACK)
+        self.assertEqual(order_bot._ORDER_STATES["ORD-0001"]["state"], "new")
+        caption = forward.call_args[0][3]
+        self.assertIn("ORD-0001", caption)
+        self.assertIn(order_bot.MSG_REOPENED, caption)
+
+    def test_the_owner_can_confirm_after_the_order_reopens(self):
+        self.add_order("ORD-0001", state="rejected")
+        sent = []
+        with _env():
+            order_bot.handle_attachment("tok", STUDENT, "photo", "photo-big",
+                                        forward=mock.Mock())
+            cb = {"id": "cb", "data": "adm:paid:ORD-0001", "from": {"id": 777},
+                  "message": {"chat": {"id": 777}}}
+            action = order_bot.handle_admin("tok", cb,
+                                            send=lambda t, c, m, b=None: sent.append((str(c), m)))
+        self.assertEqual(action, "paid")
+        self.assertEqual(order_bot._ORDER_STATES["ORD-0001"]["state"], "paid")
+        self.assertIn((STUDENT, order_bot.MSG_STUDENT_PAID), sent)
+
+    def test_a_paid_order_still_takes_a_proof(self):
+        self.add_order("ORD-0001", state="paid")
+        with _env():
+            forward = mock.Mock()
+            out = order_bot.handle_attachment("tok", STUDENT, "photo", "photo-big",
+                                              forward=forward)
+        self.assertEqual(out, order_bot.MSG_PROOF_ACK)
+        caption = forward.call_args[0][3]
+        self.assertIn("ORD-0001", caption)
+        self.assertIn(order_bot.MSG_ALREADY_PAID, caption)
+        self.assertEqual(order_bot._ORDER_STATES["ORD-0001"]["state"], "paid")
+
+    def test_a_proof_never_moves_an_order_to_paid_or_delivered(self):
+        """الطالب بيبعت صورة — مفيش صورة بتأكد تحويل ولا بتسلّم بحث."""
+        for state in ("new", "rejected"):
+            order_bot._ORDER_STATES.clear()
+            self.add_order("ORD-0001", state=state)
+            with _env():
+                order_bot.handle_attachment("tok", STUDENT, "photo", "photo-big",
+                                            forward=mock.Mock())
+            self.assertNotIn(order_bot._ORDER_STATES["ORD-0001"]["state"],
+                             ("paid", "delivered"), state)
+
     def test_a_delivered_order_is_not_a_target_for_a_proof(self):
         self.add_order("ORD-0001", state="delivered")
         with _env():
