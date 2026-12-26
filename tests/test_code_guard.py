@@ -106,9 +106,65 @@ class TestThePipelineLeavesCodeAlone(unittest.TestCase):
         self.assertIn("rate = 50 % 7", out)
 
 
-class TestRenderersKeepCodeLeftToRight(unittest.TestCase):
+INLINE = ("افتح محرر النصوص واكتب الكود التالي: def bubble_sort(nums):\n"
+          "    n = len(nums)\n"
+          "    for i in range(n):\n"
+          "        if nums[j] > nums[j + 1]:\n"
+          "            nums[j], nums[j + 1] = nums[j + 1], nums[j]\n"
+          "    return nums\n"
+          "\n"
+          "numbers = [5, 3, 8, 1]\n"
+          "print(bubble_sort(numbers))\n"
+          "احفظ الملف وشغله.")
 
-    def _pdf(self, text):
+
+class TestCodeOnTheSameLineAsArabic(unittest.TestCase):
+    """الكود اللي بيبدأ على نفس سطر الجملة العربية — الشكل اللي ضيّع الكود."""
+
+    def test_the_code_part_is_split_from_the_arabic_sentence(self):
+        prose, code = code_guard.split_trailing_code(
+            "افتح محرر النصوص واكتب الكود التالي: def bubble_sort(nums):")
+        self.assertEqual(prose, "افتح محرر النصوص واكتب الكود التالي:")
+        self.assertEqual(code, "def bubble_sort(nums):")
+
+    def test_an_english_word_inside_arabic_prose_is_not_code(self):
+        for line in ("نستخدم Python في التجربة.", "المصدر (Crossref 2024)"):
+            self.assertEqual(code_guard.split_trailing_code(line), (line, ""))
+
+    def test_the_inline_snippet_survives_the_pipeline(self):
+        doc = _doc(INLINE)
+        math_plain.plain_math_document(doc)
+        text_fix.fix_stray_english(doc)
+        text_fix.neutralize_result_claims_in_doc(doc)
+        doc["practical_application"], _n = content_guard.strip_fabricated_sentences(
+            doc["practical_application"])
+        review_pass.enforce_citations(doc)
+        out = doc["practical_application"]
+        for line in INLINE.split("\n")[1:]:
+            if line.strip():
+                self.assertIn(line, out, line)
+        self.assertIn("def bubble_sort(nums):", out)
+
+    def test_the_inline_snippet_reaches_the_pdf_left_aligned(self):
+        import fpdf
+        drawn = []
+        real = fpdf.FPDF.multi_cell
+
+        def spy(self, w=None, h=None, txt="", **kw):
+            drawn.append((str(txt), kw.get("align")))
+            return real(self, w, h, txt, **kw)
+
+        fpdf.FPDF.multi_cell = spy
+        try:
+            _pdf(INLINE)
+        finally:
+            fpdf.FPDF.multi_cell = real
+        for line in INLINE.split("\n"):
+            if line.strip() and code_guard.is_code_line(line):
+                self.assertIn((line, "L"), drawn, line)
+
+
+def _pdf(text):
         import pdf_builder
         data = {
             "language": "ar",
@@ -124,6 +180,9 @@ class TestRenderersKeepCodeLeftToRight(unittest.TestCase):
         }
         return pdf_builder.build_pdf_bytes(data)
 
+
+class TestRenderersKeepCodeLeftToRight(unittest.TestCase):
+
     def test_pdf_never_shapes_a_code_line(self):
         """الـbidi والتشكيل مبيتطبقوش على سطر كود خالص."""
         import pdf_builder
@@ -137,7 +196,7 @@ class TestRenderersKeepCodeLeftToRight(unittest.TestCase):
         old = pdf_builder._shape
         pdf_builder._shape = spy
         try:
-            self._pdf(SECTION)
+            _pdf(SECTION)
         finally:
             pdf_builder._shape = old
         self.assertTrue(seen, "المفروض فيه نص عربي اتشكّل")
@@ -156,7 +215,7 @@ class TestRenderersKeepCodeLeftToRight(unittest.TestCase):
 
         fpdf.FPDF.multi_cell = spy
         try:
-            self._pdf(SECTION)
+            _pdf(SECTION)
         finally:
             fpdf.FPDF.multi_cell = real
         for line in SNIPPET.split("\n"):

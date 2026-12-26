@@ -233,7 +233,7 @@ def _para_lines(pdf, text, max_w):
     سطور الكود بتلف بالحرف ومن غير تشكيل: الكود مش جملة عربية.
     """
     out = []
-    for para in _normalize_text(str(text)).split("\n"):
+    for para in code_guard.break_inline_code(_normalize_text(str(text))).split("\n"):
         if not para.strip():
             continue
         if code_guard.is_fence(para):
