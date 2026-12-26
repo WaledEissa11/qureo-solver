@@ -92,12 +92,13 @@ class TestThePipelineLeavesCodeAlone(unittest.TestCase):
             self.assertIn(line, out, line)
 
     def test_prose_around_the_code_is_still_cleaned(self):
-        text = ("مقدمة عن الرموز stray_word هنا.\n"
+        # أدوات ربط إنجليزية دخيلة بتتشال، والكود اللي جنبها بيفضل زي ما هو
+        text = ("مقدمة about the الرموز هنا.\n"
                 "```\nprint(1)\n```\n"
-                "وفي الختام stray_again خلاص.")
+                "وفي الختام with the خلاص.")
         out = self._run_pipeline(_doc(text))["practical_application"]
-        self.assertNotIn("stray_word", out)
-        self.assertNotIn("stray_again", out)
+        self.assertNotIn(" about ", out)
+        self.assertNotIn(" with ", out)
         self.assertIn("print(1)", out)
 
     def test_a_fabricated_number_inside_code_is_not_a_claim(self):
