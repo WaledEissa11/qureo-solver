@@ -101,32 +101,36 @@ def _send(token, chat, text):
     urllib.request.urlopen(req, timeout=20).read()
 
 
-def notify(title, by=""):
-    """إشعار كل شات مسموح إن بحث خلص. بترجع عدد الشاتات اللي اتبعتلها.
+def notify(title, by="", chat=""):
+    """إشعار «البحث خلص» للشات اللي طلب البحث، ولشات صاحب الموقع كمان.
 
-    شات صاحب الموقع (QUREO_TG_CHAT) مش بياخد الرسالة دي: tg_notify.
-    notify_task_done بيبعتهوله ومعاه الـPDF والـWord، فمفيش خبر مكرر.
-    الباقي — اللي عملوا /start — بياخدوا سطر واحد بالعنوان وصاحب البحث.
+    مفيش قايمة مستلمين هنا: QUREO_TG_ALLOWED_CHATS ده تحكّم في مين يقدر يكلم
+    البوت، مش مين يتبعتله. اللي بياخد الرسالة هو الشات اللي اتعمل منه الطلب
+    (origin_chat) + شات صاحب الموقع. لو المهمة مش مسجّل عليها شات، مفيش حد
+    يتبعتله من هنا — صاحب الموقع بياخد خبره من tg_notify.notify_task_done
+    ومعاه الملفات، ومش صح إن أي حد تاني يشوف اسم صاحب البحث.
+
+    بترجع عدد الشاتات اللي اتبعتلها فعلًا، ومش بترمي استثناء.
     """
     title = str(title or "").strip()
-    if not title:
+    chat = str(chat or "").strip()
+    if not title or not chat:
         return 0
     token, owner_chat = _cfg()
     if not token:
         return 0
-    chats = _allowed_chats()
-    if owner_chat:
-        chats.discard(str(owner_chat).strip())
-    if not chats:
-        return 0
+    targets = [chat]
+    owner_chat = str(owner_chat or "").strip()
+    if owner_chat and owner_chat != chat:
+        targets.append(owner_chat)
     text = MSG_TASK_DONE.format(title=title)
     by = str(by or "").strip()
     if by:
         text += "\n" + MSG_TASK_DONE_BY.format(by=by)
     sent = 0
-    for chat in sorted(chats):
+    for target in targets:
         try:
-            _send(token, chat, text)
+            _send(token, target, text)
             sent += 1
         except Exception:
             pass
