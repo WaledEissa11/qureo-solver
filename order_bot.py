@@ -121,6 +121,16 @@ def thank_you(data):
         MSG_DONE_TAIL,
     ])
 MSG_ORDERS_EMPTY = "مفيش طلبات مفتوحة دلوقتي. كل الطلبات اتأكدت واتسلمت أو اترفضت."
+MSG_NO_PAPER = "الورقة: مفيش ورقة اتعملت للطلب ده"
+# حالة المهمة في الموقع بلغة صاحب المشروع.
+TASK_STATE_WORDS = {
+    "created": "لسه بادئة",
+    "running": "شغالة",
+    "completed": "خلصت وجاهزة",
+    "failed": "فشلت",
+    "interrupted": "واقفة محتاجة استكمال",
+    "stopped": "اتوقفت",
+}
 MSG_PROOF_ACK = "وصل الإثبات، هنراجعه ونأكد التحويل في أقرب وقت."
 MSG_NO_OPEN_ORDER = ("مفيش طلب مفتوح على الشات ده. ابعت /طلب الأول، "
                      "وبعد ما تحوّل ابعت صورة التحويل.")
@@ -742,6 +752,41 @@ def _wait_text(seconds):
     return text
 
 
+def _tasks_by_order(order_ids):
+    """حالة الورقة لكل طلب من قاعدة بيانات الموقع. أي خطأ = مفيش معلومات.
+
+    الاستيراد جوه الدالة عن قصد: بوت الطلبات بيفضل شغال لوحده حتى لو قاعدة
+    بيانات الموقع مش موجودة أو مش مقروءة.
+    """
+    try:
+        import task_manager as tm
+        return tm.find_tasks_by_order(order_ids)
+    except Exception:
+        return {}
+
+
+def _paper_line(order, task=None):
+    """سطر الورقة تحت الطلب: حالتها، أو إنها لسه ماتعملتش."""
+    if task:
+        state = str(task.get("status") or "")
+        words = TASK_STATE_WORDS.get(state) or (state or "حالة غير معروفة")
+        line = "الورقة: " + words
+        if state == "running":
+            try:
+                progress = int(task.get("progress") or 0)
+            except (TypeError, ValueError):
+                progress = 0
+            if progress:
+                line += " (%d%%)" % progress
+        count = int(task.get("count") or 1)
+        if count > 1:
+            line += " (+%d غيرها)" % (count - 1)
+        return line
+    if str((order or {}).get("state") or "") == "paid":
+        return MSG_NO_PAPER
+    return ""
+
+
 def orders_report(now=None):
     """قايمة الطلبات اللي لسه مفتوحة (جديد أو مدفوع)، الأحدث في الآخر.
 
@@ -758,6 +803,7 @@ def orders_report(now=None):
     if not rows:
         return MSG_ORDERS_EMPTY
     rows.sort(key=lambda row: (row[0], row[1]))
+    papers = _tasks_by_order([row[1] for row in rows])
     lines = ["طلبات لسه مفتوحة: %d" % len(rows), ""]
     for index, (ts, order_id, order) in enumerate(rows, 1):
         label = "جديد" if str(order.get("state")) == "new" else "مدفوع"
@@ -766,6 +812,9 @@ def orders_report(now=None):
         lines.append((str(order.get("name") or "").strip() or "مفيش اسم") + " — " +
                      (str(order.get("phone") or "").strip() or "مفيش رقم"))
         lines.append("شات: " + (str(order.get("chat") or "").strip() or "مفيش"))
+        paper = _paper_line(order, papers.get(order_id))
+        if paper:
+            lines.append(paper)
         lines.append("")
     return "\n".join(lines).rstrip()
 

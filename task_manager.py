@@ -93,11 +93,12 @@ def prebuild_pdf(task_id, result, delay=3.0):
         pass
 
 
-def create_task(initial_data=None, created_by="", origin_chat=""):
-    """origin_chat = الشات اللي طلب البحث، لو الطلب جه من تيليجرام.
+def create_task(initial_data=None, created_by="", origin_chat="", order_id=""):
+    """origin_chat = الشات اللي طلب البحث، وorder_id = رقم الطلب في بوت الطلبات.
 
-    بيتحفظ جوه checkpoint_data مع باقي بيانات المهمة، فبيرجع مع original في
-    الـworker من غير عمود جديد. المهام اللي بتتعمل من الموقع ملهاش شات.
+    الاتنين بيتحفظوا جوه checkpoint_data مع باقي بيانات المهمة، فبيرجعوا مع
+    original في الـworker من غير عمود جديد. المهمة اللي مالهاش طلب بتفضل
+    شغالة عادي ومن غير order_id.
     """
     task_id = uuid.uuid4().hex[:12]
     ts = now()
@@ -105,6 +106,9 @@ def create_task(initial_data=None, created_by="", origin_chat=""):
     origin = str(origin_chat or data.get("origin_chat") or "").strip()[:40]
     if origin:
         data["origin_chat"] = origin
+    order = str(order_id or data.get("order_id") or "").strip()[:40]
+    if order:
+        data["order_id"] = order
     cp = json.dumps(data, ensure_ascii=False)
     kind, title = task_label(data)
     who = str(created_by or data.get("created_by") or "").strip()[:40]
@@ -183,6 +187,48 @@ def save_checkpoint(task_id, checkpoint, data=None, progress=None):
                 "UPDATE tasks SET checkpoint=?, checkpoint_data=?, progress=?, updated_at=? WHERE id=?",
                 (checkpoint, cp, progress, now(), task_id),
             )
+
+
+def find_tasks_by_order(order_ids):
+    """order_id -> أحدث مهمة اتعملت للطلب ده.
+
+    مفيش عمود جديد: رقم الطلب محفوظ جوه checkpoint_data مع بيانات المهمة.
+    المهام اللي مالهاش order_id بتتخطى، فمابتظهرش على أي طلب. أي خطأ في
+    القراءة بيرجّع {} — البوت بيفضل شغال من غير حالة الورقة.
+    """
+    wanted = set()
+    for oid in (order_ids or []):
+        oid = str(oid or "").strip()
+        if oid:
+            wanted.add(oid)
+    if not wanted:
+        return {}
+    out = {}
+    try:
+        with get_db() as db:
+            rows = db.execute(
+                "SELECT id, status, progress, title, created_at, checkpoint_data "
+                "FROM tasks ORDER BY created_at DESC").fetchall()
+    except Exception:
+        return {}
+    for row in rows:
+        try:
+            data = json.loads(row["checkpoint_data"] or "{}")
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        oid = str(data.get("order_id") or "").strip()
+        if oid not in wanted:
+            continue
+        entry = out.get(oid)
+        if entry is None:
+            out[oid] = {"id": row["id"], "status": row["status"],
+                        "progress": row["progress"], "title": row["title"],
+                        "count": 1}
+        else:
+            entry["count"] += 1
+    return out
 
 
 def get_task(task_id):
@@ -519,7 +565,8 @@ def _create_and_launch(task_data, label="task"):
                 f"في {MAX_CONCURRENT_TASKS} مهام شغالة بالفعل. استنى واحدة تخلص أو قف واحدة الأول.")
         task_id = create_task(initial_data=task_data,
                               created_by=task_data.get("created_by") or "",
-                              origin_chat=task_data.get("origin_chat") or "")
+                              origin_chat=task_data.get("origin_chat") or "",
+                              order_id=task_data.get("order_id") or "")
         try:
             if not _launch_task(task_id):
                 raise RuntimeError(f"Could not start {label}")
