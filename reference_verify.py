@@ -371,7 +371,11 @@ def verify_references(refs, topic="", subject="", lang="العربية", cache=N
     blocked = [d for d in details if d["status"] == "blocked"]
     errored = [d for d in details if d["status"] == "error"]
     no_locator = [d for d in details if d["status"] == "no_locator"]
-    dropped = unverified + blocked + errored + no_locator
+    # خطأ شبكة (timeout/انقطاع) مش معناه إن المرجع مش موجود. اللي مش بيتحقق
+    # منه بسبب الشبكة بيفضل في الورقة، وبيتسجّل «مش قادر أتحقق» عشان البوابة
+    # والأدمن يشوفوه. قبل كده كان blip واحد عند الناشر بيشيل كل المراجع.
+    dropped = unverified + blocked + no_locator
+    could_not_check = [d["ref"] for d in errored]
 
     mode = "checked"
     if wanted and len(errored) == len(wanted):
@@ -381,7 +385,8 @@ def verify_references(refs, topic="", subject="", lang="العربية", cache=N
         mode = "empty"
 
     topped_up = []
-    if mode == "checked" and len(verified) < min_refs:
+    # التكميل بيتحسب على اللي هيفضل في الورقة (متحقق + خطأ شبكة)
+    if mode == "checked" and len(dedupe(verified + could_not_check)) < min_refs:
         find = finder or _default_finder
         try:
             candidates = find(topic, subject, lang, topup_limit)
@@ -410,6 +415,8 @@ def verify_references(refs, topic="", subject="", lang="العربية", cache=N
     return {
         "mode": mode,
         "verified": verified,
+        "kept": dedupe(verified + could_not_check),
+        "could_not_check": could_not_check,
         "dropped": dropped,
         "unverified": unverified,
         "blocked": blocked,
