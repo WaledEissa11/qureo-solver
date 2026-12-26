@@ -166,6 +166,9 @@ MSG_STUDENT_PAID = "تم تأكيد التحويل، بدأنا الشغل عل�
 MSG_STUDENT_REJECTED = "إثبات التحويل مش واضح أو المبلغ ناقص، ابعت إثبات تاني."
 MSG_STUDENT_DELIVERED = "تم تسليم بحثك، بالتوفيق."
 MSG_OWNER_PAID = "✅ اتأكد التحويل — الطلب {id} بقى مدفوع."
+MSG_PAPER_STARTED = "الورقة: بدأت على الموقع."
+MSG_PAPER_EXISTS = "الورقة: موجودة بالفعل، مش هتتعمل تاني."
+MSG_PAPER_FAILED = "الورقة: مبدأتش — {reason} (الطلب مدفوع زي ما هو)."
 MSG_OWNER_REJECTED = "🚫 اترفض التحويل — الطلب {id} بقى مرفوض."
 MSG_OWNER_DELIVERED = "📦 اتسلم — الطلب {id} اتقفل."
 MSG_NO_OWNER_CHAT = ("مفيش ADMIN_ID (أو QUREO_TG_CHAT) في الإعدادات، ومن غيره "
@@ -1251,6 +1254,58 @@ def _answer_callback(token, callback_id):
         pass
 
 
+def _paper_task_data(order_id, order):
+    """بيانات مهمة البحث اللي بتتبني من الطلب نفسه.
+
+    الطلب فيه: الاسم، الرقم، عدد الطلاب، والمادة/المشروع. مفيش عنوان منفصل
+    ومفيش أسماء باقي الفريق، فالعنوان هو نص المادة اللي الطالب كتبه، والفريق
+    هو الاسم اللي كتبه — يعني ورقة طالب واحد حتى لو الطلب جماعي.
+    """
+    order = order or {}
+    subject = " ".join(str(order.get("subject") or "").split())
+    name = " ".join(str(order.get("name") or "").split())
+    return {
+        "task_type": "research",
+        "title": subject,
+        "subject": subject,
+        "team": name,
+        "mode": "express",
+        "output_language": "العربية",
+        "created_by": name,
+        "origin_chat": str(order.get("chat") or "").strip(),
+        "order_id": str(order_id),
+    }
+
+
+def _create_paper_for_order(order_id, order, start=None):
+    """بينشئ مهمة البحث للطلب. بيرجّع (الحالة، السبب).
+
+    الحالة: "started" أو "exists" أو "failed". أي فشل هنا مش بيرجّع استثناء
+    ومش بيلمس حالة الطلب — الفلوس أول حاجة، والورقة بعدها.
+    """
+    try:
+        import task_manager as tm
+    except Exception as exc:
+        return ("failed", str(exc)[:150])
+    try:
+        found = tm.find_tasks_by_order([order_id])
+    except Exception:
+        found = {}
+    if found.get(str(order_id)):
+        return ("exists", "")
+    data = _paper_task_data(order_id, order)
+    if not data["title"] or not data["team"]:
+        return ("failed", "بيانات الطلب ناقصة (المادة أو الاسم)")
+    start = start or getattr(tm, "start_research_task", None)
+    if start is None:
+        return ("failed", "محرك الأبحاث مش موجود")
+    try:
+        start(data)
+    except Exception as exc:
+        return ("failed", str(exc)[:150])
+    return ("started", "")
+
+
 def handle_admin(token, cb, send=None):
     """زر إدارة اتداس: صاحب المشروع بس، وكل تغيير بيحصل مرة واحدة.
 
@@ -1279,9 +1334,19 @@ def handle_admin(token, cb, send=None):
                    "delivered": MSG_STUDENT_DELIVERED}.get(action)
     if student_msg and order.get("chat"):
         send(token, order["chat"], student_msg)
-    send(token, owner, {"paid": MSG_OWNER_PAID,
-                        "rejected": MSG_OWNER_REJECTED,
-                        "delivered": MSG_OWNER_DELIVERED}[action].format(id=order_id))
+    owner_text = {"paid": MSG_OWNER_PAID,
+                  "rejected": MSG_OWNER_REJECTED,
+                  "delivered": MSG_OWNER_DELIVERED}[action].format(id=order_id)
+    if action == "paid":
+        # الفلوس اتسجلت فوق خلاص. الورقة بعد كده، وفشلها مش بيرجّع الطلب.
+        outcome, reason = _create_paper_for_order(order_id, order)
+        if outcome == "started":
+            owner_text += "\n" + MSG_PAPER_STARTED
+        elif outcome == "exists":
+            owner_text += "\n" + MSG_PAPER_EXISTS
+        else:
+            owner_text += "\n" + MSG_PAPER_FAILED.format(reason=reason or "سبب غير معروف")
+    send(token, owner, owner_text)
     return action
 
 

@@ -18,6 +18,7 @@ import task_manager as tm
 import tests.test_acceptance as acc
 
 _REAL_TASKS_BY_ORDER = getattr(order_bot, "_tasks_by_order", None)
+_REAL_CREATE_PAPER = getattr(order_bot, "_create_paper_for_order", None)
 
 OWNER_CHAT = "777"
 STUDENT = "555"
@@ -94,6 +95,9 @@ class _Base(unittest.TestCase):
         self.addCleanup(order_bot._ORDER_STATES.clear)
         # التستات دي مالهاش دعوة بقاعدة بيانات الموقع: مفيش ورقة لأي طلب.
         self._start(mock.patch.object(order_bot, "_tasks_by_order", return_value={}, create=True))
+        # مفيش إنشاء مهام حقيقي في التستات اللي مش بتقيسه.
+        self._start(mock.patch.object(order_bot, "_create_paper_for_order",
+                                      return_value=("started", ""), create=True))
 
     def _start(self, patcher):
         patcher.start()
@@ -402,6 +406,97 @@ class TestThePaperAgainstEachOrder(_Base, acc.TempDB):
         self.add_order("ORD-0001", state="paid")
         self.paper("ORD-0001", status="failed")
         self.assertIn("الورقة: فشلت", self.report())
+
+
+class TestConfirmingCreatesThePaper(_Base, acc.TempDB):
+    """تأكيد التحويل بينشئ مهمة البحث من بيانات الطلب — والفلوس أولًا."""
+
+    def setUp(self):
+        _Base.setUp(self)
+        acc.TempDB.setUp(self)
+        # الإنشاء الحقيقي، بس من غير ما نشغّل عامل التوليد.
+        self._start(mock.patch.object(order_bot, "_create_paper_for_order",
+                                      side_effect=_REAL_CREATE_PAPER))
+        self._start(mock.patch.object(tm, "_launch_task", return_value=True))
+
+    def confirm(self, order_id="ORD-0001"):
+        sent = []
+        cb = {"id": "cb", "data": "adm:paid:" + order_id, "from": {"id": 777},
+              "message": {"chat": {"id": 777}}}
+        with _env():
+            action = order_bot.handle_admin(
+                "tok", cb, send=lambda t, c, m, b=None: sent.append((str(c), m)))
+        return action, sent
+
+    def owner_text(self, sent):
+        return [text for chat, text in sent if chat == OWNER_CHAT][0]
+
+    def test_confirming_starts_the_paper_from_the_order(self):
+        self.add_order("ORD-0001")
+        action, sent = self.confirm()
+        self.assertEqual(action, "paid")
+        self.assertEqual(order_bot._ORDER_STATES["ORD-0001"]["state"], "paid")
+        tasks = tm.find_tasks_by_order(["ORD-0001"])
+        self.assertIn("ORD-0001", tasks)
+        task = tm.get_task(tasks["ORD-0001"]["id"])
+        saved = json.loads(task["checkpoint_data"])
+        self.assertEqual(saved["order_id"], "ORD-0001")
+        self.assertEqual(saved["origin_chat"], STUDENT)
+        self.assertEqual(saved["title"], "اللغة العربية")
+        self.assertEqual(saved["team"], "أحمد علي")
+        self.assertIn(order_bot.MSG_PAPER_STARTED, self.owner_text(sent))
+
+    def test_the_paper_is_a_normal_task_on_the_site(self):
+        self.add_order("ORD-0001")
+        self.confirm()
+        task_id = tm.find_tasks_by_order(["ORD-0001"])["ORD-0001"]["id"]
+        task = tm.get_task(task_id)
+        self.assertEqual(task["title"], "اللغة العربية")
+        self.assertIn(task["status"], ("created", "running"))
+
+    def test_the_student_sees_only_the_same_line(self):
+        self.add_order("ORD-0001")
+        _action, sent = self.confirm()
+        self.assertEqual([text for chat, text in sent if chat == STUDENT],
+                         [order_bot.MSG_STUDENT_PAID])
+
+    def test_the_order_is_paid_even_when_the_paper_fails(self):
+        self.add_order("ORD-0001")
+        boom = RuntimeError("في 3 مهام شغالة بالفعل. استنى واحدة تخلص")
+        with mock.patch.object(tm, "start_research_task", side_effect=boom):
+            action, sent = self.confirm()
+        self.assertEqual(action, "paid")
+        self.assertEqual(order_bot._ORDER_STATES["ORD-0001"]["state"], "paid")
+        text = self.owner_text(sent)
+        self.assertIn("الورقة: مبدأتش", text)
+        self.assertIn("في 3 مهام شغالة بالفعل", text)
+        self.assertEqual(tm.find_tasks_by_order(["ORD-0001"]), {})
+
+    def test_a_second_confirm_does_not_create_a_second_paper(self):
+        self.add_order("ORD-0001")
+        self.confirm()
+        order_bot._ORDER_STATES["ORD-0001"]["state"] = "new"  # كأنه رجع جديد
+        _action, sent = self.confirm()
+        self.assertEqual(tm.find_tasks_by_order(["ORD-0001"])["ORD-0001"]["count"], 1)
+        self.assertIn(order_bot.MSG_PAPER_EXISTS, self.owner_text(sent))
+
+    def test_a_rejected_order_starts_no_paper(self):
+        self.add_order("ORD-0001")
+        cb = {"id": "cb", "data": "adm:rejected:ORD-0001", "from": {"id": 777},
+              "message": {"chat": {"id": 777}}}
+        with _env():
+            order_bot.handle_admin("tok", cb, send=lambda *a, **k: None)
+        self.assertEqual(order_bot._ORDER_STATES["ORD-0001"]["state"], "rejected")
+        self.assertEqual(tm.find_tasks_by_order(["ORD-0001"]), {})
+
+    def test_a_stranger_cannot_start_a_paper(self):
+        self.add_order("ORD-0001")
+        cb = {"id": "cb", "data": "adm:paid:ORD-0001", "from": {"id": 999},
+              "message": {"chat": {"id": 999}}}
+        with _env():
+            self.assertEqual(order_bot.handle_admin("tok", cb, send=lambda *a, **k: None), "")
+        self.assertEqual(order_bot._ORDER_STATES["ORD-0001"]["state"], "new")
+        self.assertEqual(tm.find_tasks_by_order(["ORD-0001"]), {})
 
 
 if __name__ == "__main__":
